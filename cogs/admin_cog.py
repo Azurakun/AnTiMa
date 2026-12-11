@@ -180,7 +180,7 @@ class AdminCog(commands.Cog, name="Admin"):
         app_commands.Choice(name="Gemini (Google Free Tier)", value="gemini"),
         app_commands.Choice(name="Groq (Ultra-Fast Llama)", value="groq"),
         app_commands.Choice(name="OpenRouter (Free Models)", value="openrouter"),
-        app_commands.Choice(name="DeepSeek (Generous Free Tier)", value="deepseek"),
+        app_commands.Choice(name="DeepSeek (Paid, Low Cost)", value="deepseek"),
         app_commands.Choice(name="Ollama (Local)", value="ollama"),
     ])
     async def switch_ai_provider(self, interaction: discord.Interaction, provider: str):

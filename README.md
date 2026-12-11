@@ -37,8 +37,10 @@ Dive into limitless adventures with a persistent, AI-driven role-playing game.
 -   **Character Personas**: Create and save your own characters to use in different adventures.
 -   **Persistent State**: The bot remembers everything that happens in the game world, from player actions to NPC relationships.
 -   **Dynamic Action UI**: The AI generates context-aware action buttons (e.g., "Examine the mysterious altar" or "Try to persuade the guard"), providing an intuitive way to play. This can be toggled off for a classic text-based experience.
+-   **Start From Your Own Prompt**: Paste a freeform request ("Let's play a roleplaying game. I'm a student teleported to...") by @mentioning the bot or posting in the RPG channel, or use `/rpg quick`. The bot opens a private thread and works out the world, your character, starting gear and how you want the story written (perspective, length, dialogue). It lists every assumption it made and asks only what it can't safely assume. Answer, correct it, or press "You decide"; the game starts once you approve the final setup.
 -   **Slash Commands**:
     -   `/rpg start`: Start a new RPG adventure.
+    -   `/rpg quick`: Start an adventure from a freeform prompt.
     -   `/rpg world`: Inspect the current state of the game world.
     -   `/rpg rewind`: (GM) Rewind the story to a previous turn.
     -   `/rpg sync`: Re-synchronize the game state from the chat history.
@@ -78,6 +80,11 @@ A collection of tools to manage and enhance your server.
 -   **Slash Commands**:
     -   `/mod kick` / `/mod ban`: (Mod) Kick or ban a user.
     -   `/mod purge`: (Mod) Delete a number of messages.
+-   **Scam Guard**: Catches hacked accounts that post fake giveaways. It looks for scam wording with unknown links, disguised or lookalike links, and the same image or link posted in 3+ channels within a minute (which catches screenshot-only scams). The account gets your review role, its recent messages are deleted in every channel, and staff get a report with a transcript. Weaker signs, and anything from staff accounts, are only reported. No AI calls.
+    -   `/scam setup`: (Admin) Choose the review role, report channel, how far back to delete (default 30 minutes), and optional alert-only mode. The bot's own role must be above the review role.
+    -   `/scam clear`: (Admin) Remove the review role once a member has their account back.
+    -   `/scam off`: (Admin) Turn it off.
+    -   Right-click a message → Apps → **Mark as scam**: (Mod) Do the same for a scam the guard missed.
 
 ### 🌐 Web Dashboard
 

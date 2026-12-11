@@ -242,9 +242,25 @@ class RPGContextManager:
             if len(items) > 12:
                 item_str += f" (+{len(items)-12} more)"
 
+            # Gear this campaign's character started with (freeform setup). Kept on the profile,
+            # not in the cross-campaign inventory, so it does not follow the player into other games.
+            gear = stats.get("starting_gear") or []
+            gear_line = ""
+            if gear:
+                gear_line = "   - **Gear:** " + "; ".join(
+                    f"{g.get('name')} ({g.get('description')})" if g.get("description") else str(g.get("name"))
+                    for g in gear if isinstance(g, dict) and g.get("name")
+                ) + "\n"
+            extra = ""
+            if stats.get("age"):
+                extra += f"   - **Age:** {stats['age']}\n"
+            if stats.get("skills"):
+                extra += f"   - **Skills:** {', '.join(map(str, stats['skills']))}\n"
+
             profile_txt = (
                 f"👤 **{name}** ({p_class}) [{pronouns}]\n"
                 f"   - **HP:** {stats.get('hp', 100)}/{stats.get('max_hp', 100)} | **MP:** {stats.get('mp', 50)}/{stats.get('max_mp', 50)}\n"
+                f"{extra}{gear_line}"
                 f"   - **Inventory:** {item_str}\n"
                 f"   - **App:** {appearance}\n"
                 f"   - **Personality:** {personality}\n"
@@ -389,9 +405,9 @@ class RPGContextManager:
             if current_cost + cost > self.HISTORY_TOKEN_BUDGET:
                 break
 
-            is_latest = (i == len(history) - 1)
-            tag = " <--- [CURRENT MOMENT]" if is_latest else ""
-            entry = f"[{turn['user_name']}]: {turn['input']}\n[DM]: {turn['output']}{tag}"
+            # No per-turn marker: an entry's text must not change on the next turn, or the
+            # cached prompt prefix breaks there. The template marks the current moment instead.
+            entry = f"[{turn['user_name']}]: {turn['input']}\n[DM]: {turn['output']}"
             text_log_reversed.insert(0, entry)
             current_cost += cost
 

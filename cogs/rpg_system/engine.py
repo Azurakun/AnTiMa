@@ -212,7 +212,7 @@ class RPGEngine:
             "rag_hits": debug_data.get("rag_hits_count", 0),
             "active_npcs": active_npcs
         })
-        system_prime = prompts.SYSTEM_PRIME.format(memory_block=memory_block)
+        system_prime = prompts.build_system_prompt(session_db, memory_block)
         return [{"role": "system", "content": system_prime}], active_npcs
 
     @staticmethod
@@ -686,6 +686,22 @@ class RPGEngine:
     async def _generate_suggested_options(self, narrative_text: str) -> list[str]:
         return await self.memory_manager.generate_suggested_options(narrative_text)
 
+    @staticmethod
+    def new_session_doc(thread_id, guild_id, owner, title, players, player_stats, scenario_name, lore,
+                        story_mode=False, **extra):
+        """The session document every Discord campaign starts from."""
+        now = datetime.utcnow()
+        doc = {
+            "thread_id": thread_id, "guild_id": guild_id, "owner_id": owner.id, "owner_name": owner.name,
+            "title": title, "players": [p.id for p in players], "player_stats": player_stats,
+            "scenario_type": scenario_name, "lore": lore,
+            "campaign_log": [], "turn_history": [], "npc_registry": [], "quest_log": [],
+            "created_at": now, "last_active": now, "active": True,
+            "delete_requested": False, "story_mode": story_mode, "total_turns": 0
+        }
+        doc.update(extra)
+        return doc
+
     async def create_adventure_thread(self, interaction, lore, players, profiles, scenario_name,
                                        story_mode=False, custom_title=None, manual_guild_id=None, manual_user=None):
         client = get_client()
@@ -731,14 +747,9 @@ class RPGEngine:
 
         player_stats_db = {str(p.id): profiles.get(p.id, RPG_CLASSES["Freelancer"]) for p in players}
 
-        session_data = {
-            "thread_id": thread.id, "guild_id": guild_id, "owner_id": owner.id, "owner_name": owner.name,
-            "title": title, "players": [p.id for p in players], "player_stats": player_stats_db,
-            "scenario_type": scenario_name, "lore": lore,
-            "campaign_log": [], "turn_history": [], "npc_registry": [], "quest_log": [],
-            "created_at": datetime.utcnow(), "last_active": datetime.utcnow(), "active": True,
-            "delete_requested": False, "story_mode": story_mode, "total_turns": 0
-        }
+        session_data = self.new_session_doc(
+            thread.id, guild_id, owner, title, players, player_stats_db, scenario_name, lore, story_mode
+        )
         await asyncio.to_thread(rpg_sessions_collection.insert_one, session_data)
 
         if respond:

@@ -1,5 +1,7 @@
 # utils/scam_rules.py
 import re
+import unicodedata
+from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
 # Target domains for lookalike/phishing checks
@@ -130,7 +132,105 @@ def matches_scam_signatures(text: str, urls: list[str]) -> tuple[bool, str]:
             return True, "Signature match: High urgency scam call-to-action combined with a link."
 
         # Combo 5: Steam trading scams
-        if "steam" in text_lower and any(x in text_lower for x in ("trade", "gift", "roll", "skin", "csgo")):
+        if "steam" in text_lower and re.search(r"\b(trade|gift|roll|skins?|csgo)\b", text_lower):
             return True, "Signature match: Steam inventory/trade scam signature combined with a link."
 
     return False, ""
+
+
+# ---------------------------------------------------------------------------
+# Overall verdict (used by cogs/scam_guard_cog.py)
+# ---------------------------------------------------------------------------
+
+# Well-known sites. A link to one of these is never evidence on its own.
+TRUSTED_DOMAINS = ALL_VALID_DOMAINS | {
+    "youtube.com", "youtu.be", "twitch.tv", "tenor.com", "giphy.com", "imgur.com", "spotify.com",
+    "x.com", "twitter.com", "instagram.com", "facebook.com", "tiktok.com", "reddit.com", "bsky.app",
+    "google.com", "github.com", "wikipedia.org", "fandom.com", "amazon.com", "ebay.com", "pixiv.net",
+    "myanimelist.net", "anilist.co", "discogs.com", "nintendo.com", "playstation.com", "xbox.com",
+}
+
+# A scam pitch has all three: a lure, a prize, and something to do right now.
+_LURE = re.compile(
+    r"\bmr\.?\s*beast\b|\belon\s*musk\b|\bcrypto\w*|\bcasino\b|\bbitcoin\b|\bbtc\b|\busdt\b|\bethereum\b|"
+    r"\bnitro\b|\bsteam\b|\bcs:?go\b|\bskins\b|\brobux\b|\bgift\s*cards?\b|\bairdrop\b"
+)
+_PRIZE = re.compile(
+    r"\bgive\s*-?aways?\b|\bgiving\s+away\b|\bfree\b|\bbonus\b|\brewards?\b|\bgift(?:ed|s)?\b|"
+    r"\$\s?\d{2,}|\b\d{2,}\s?\$"
+)
+_ACTION = re.compile(
+    r"\bclaim\w*|\bregist(?:er|ers|ration)\b|\bsign\s*up\b|\bwithdraw\w*|\bpromo\s*code\b|\buse\s+(?:the\s+)?code\b|"
+    r"\bactivate\b|\bhurry\b|\blimited\s+time\b"
+)
+# "I'll help the first 10 people earn $30k a week, message me on Telegram": needs no link.
+_FIRST_N = re.compile(r"\bfirst\s+\d+\s+(?:people|persons?|users|members)\b")
+_EARN = re.compile(r"\b(?:earn|make|profit)\w*\b.{0,40}(?:\$\s?\d|\d\s?\$|\d+k\b)", re.DOTALL)
+
+_MASKED_LINK = re.compile(r"\[([^\]]+)\]\(\s*<?(https?://[^\s)>]+)>?[^)]*\)", re.IGNORECASE)
+_BARE_DOMAIN = re.compile(
+    r"(?<![\w@./-])((?:[a-z0-9-]+\.)+(?:com|net|org|gg|gift|ru|xyz|top|site|online|shop|club|pro|vip|live|fun|"
+    r"app|bet|casino|io|co|cc|me|info|click|link|store|win))\b",
+    re.IGNORECASE,
+)
+_INVITE = re.compile(r"(?:discord\.gg|discord(?:app)?\.com/invite)/\S+", re.IGNORECASE)
+_INVISIBLE = re.compile(r"[\u200b-\u200f\u2060-\u2064\ufeff\u00ad]")
+
+SCAM = "scam"              # Strong enough to act on automatically
+SUSPICIOUS = "suspicious"  # Worth a look from staff, never acted on
+
+
+@dataclass
+class Verdict:
+    level: str | None = None
+    reasons: list[str] = field(default_factory=list)
+
+
+def clean_text(text: str) -> str:
+    """Undoes tricks that hide words from filters: fancy letters and invisible characters."""
+    return _INVISIBLE.sub("", unicodedata.normalize("NFKC", text or ""))
+
+
+def link_domains(text: str) -> set[str]:
+    """Every domain a message points to, including masked links and domains written without https://."""
+    masked = [url for _, url in _MASKED_LINK.findall(text)]
+    rest = _MASKED_LINK.sub(" ", text)
+    found = masked + extract_urls(rest) + _BARE_DOMAIN.findall(rest)
+    return {d for d in map(normalize_domain, found) if d}
+
+
+def has_untrusted_link(text: str) -> bool:
+    """True for a Discord invite or a link to any site that is not well known."""
+    text = clean_text(text)
+    return bool(_INVITE.search(text)) or bool(link_domains(text) - TRUSTED_DOMAINS)
+
+
+def assess_message(text: str) -> Verdict:
+    """Judges one message by its text. SCAM needs several signs at once; a single sign is only SUSPICIOUS."""
+    text = clean_text(text)
+    lowered = text.lower()
+
+    # A link that shows one site and opens another has no innocent use.
+    for label, url in _MASKED_LINK.findall(text):
+        target = normalize_domain(url)
+        shown = {normalize_domain(d) for d in extract_urls(label) + _BARE_DOMAIN.findall(label)} - {""}
+        if shown and target not in shown and target not in TRUSTED_DOMAINS:
+            return Verdict(SCAM, [f"Disguised link: shows {sorted(shown)[0]} but opens {target}"])
+
+    untrusted = link_domains(text) - TRUSTED_DOMAINS
+    signs = sum(bool(p.search(lowered)) for p in (_LURE, _PRIZE, _ACTION))
+    lookalikes = [reason for ok, reason in map(is_lookalike_domain, sorted(untrusted)) if ok]
+
+    if lookalikes and signs >= 2:
+        return Verdict(SCAM, lookalikes[:1] + ["Giveaway or prize wording"])
+    if signs == 3 and (untrusted or _INVITE.search(text)):
+        return Verdict(SCAM, ["Giveaway wording (lure, prize and call to action) with a link to an unknown site"])
+    if _FIRST_N.search(lowered) and _EARN.search(lowered):
+        return Verdict(SCAM, ["\"First N people will earn money\" pitch"])
+
+    if lookalikes:
+        return Verdict(SUSPICIOUS, lookalikes[:1])
+    matched, reason = matches_scam_signatures(lowered, sorted(untrusted))
+    if matched:
+        return Verdict(SUSPICIOUS, [reason])
+    return Verdict()

@@ -16,67 +16,58 @@ from cogs.rpg_system import prompts, tools
 from cogs.rpg_system.utils import RPGLogger, sanitize_age, parse_narrative_response
 from cogs.rpg_system.memory import RPGContextManager
 
-# Reuse same tool schemas
-from cogs.rpg_system.engine import RPG_MAIN_TOOLS, RPG_SCRIBE_TOOLS
+# Reuse the Discord engine's tool schemas and party status line
+from cogs.rpg_system.engine import RPG_MAIN_TOOLS, RPG_SCRIBE_TOOLS, RPGEngine
 
 class WebRPGEngine:
     def __init__(self):
         self.memory_manager = RPGContextManager()
+        # One turn at a time per campaign, so simultaneous requests queue instead of racing.
+        # The dashboard runs as a single worker process (see main.py), so a process lock is enough.
+        self.turn_locks: dict[int, asyncio.Lock] = {}
 
-    async def get_or_create_session(self, thread_id, session_db, initial_prompt="Resume"):
-        """Ensures session is warmed up. Returns the messages list."""
-        memory_block, debug_data = await self.memory_manager.build_context_block(
-            session_db, initial_prompt, logger=None
+    async def _build_turn_messages(self, session_db, user_input):
+        """
+        Builds a fresh prompt from the database for this turn. The context block already
+        holds the recent transcript, so earlier turns are not repeated as messages.
+        """
+        memory_block, _debug = await self.memory_manager.build_context_block(
+            session_db, user_input, logger=None
         )
-        system_prime = prompts.SYSTEM_PRIME.format(memory_block=memory_block)
-        messages = [
-            {"role": "system", "content": system_prime},
-        ]
-        try:
-            client = get_client()
-            prime_resp = await throttled_create(lambda: client.chat.completions.create(
-                model=MAIN_MODEL,
-                messages=messages,
-                tools=RPG_MAIN_TOOLS,
-                tool_choice="none",
-                max_tokens=50,
-            ))
-            prime_ack = prime_resp.choices[0].message.content or "Acknowledged."
-            messages.append({"role": "assistant", "content": prime_ack})
-        except Exception as e:
-            print(f"[Web RPG Engine] Prime Failed: {e}")
-        return messages
+        return [{"role": "system", "content": prompts.build_system_prompt(session_db, memory_block)}]
+
+    @staticmethod
+    def _target_user_id(args: dict, players: dict, acting_user_id) -> str:
+        """The player a tool call targets: the one the model named if they are in the party, else the acting player."""
+        requested = str(args.get("user_id", "")).strip()
+        return requested if requested in players else str(acting_user_id)
 
     async def process_web_turn(self, thread_id: int, prompt: str, user_id: int, user_name: str, is_reroll: bool = False):
         """Processes a single turn in a web campaign, executing tools and Scribe."""
+        lock = self.turn_locks.setdefault(int(thread_id), asyncio.Lock())
+        async with lock:
+            return await self._process_web_turn_locked(int(thread_id), prompt, user_id, user_name, is_reroll)
+
+    async def _process_web_turn_locked(self, thread_id: int, prompt: str, user_id: int, user_name: str, is_reroll: bool):
         client = get_client()
-        session_db = rpg_sessions_collection.find_one({"thread_id": int(thread_id)})
+        # Read inside the lock so a queued turn sees the previous turn's results and turn number.
+        session_db = rpg_sessions_collection.find_one({"thread_id": thread_id})
         if not session_db:
             raise ValueError("RPG Session not found.")
 
         roll_events = []
-        
+
         # 1. Archive old turns if needed
-        await self.memory_manager.archive_old_turns(int(thread_id), session_db)
+        if await self.memory_manager.archive_old_turns(thread_id, session_db):
+            session_db = rpg_sessions_collection.find_one({"thread_id": thread_id})
 
-        # 2. Build Context & Warmup Prime
-        messages = await self.get_or_create_session(int(thread_id), session_db, prompt)
+        # 2. Fresh context for this turn (world sheet, profiles, transcript, memories)
+        messages = await self._build_turn_messages(session_db, prompt)
 
-        # 3. Append historical context messages from turn history to keep the flow consistent (last 6 items)
-        history = session_db.get("turn_history", [])
-        for turn in history[-3:]:  # Last 3 turns (6 messages: User + DM)
-            # Reconstruct the HUD part for matching formatting
-            hud_hint = f"[SYSTEM STATE: Turn {turn.get('turn_id', 1)}]"
-            messages.append({"role": "user", "content": f"{hud_hint}\n\n{turn['user_name']}: {turn['input']}"})
-            messages.append({"role": "assistant", "content": turn['output']})
-
-        # 4. State HUD composition
-        world_data = rpg_world_state_collection.find_one({"thread_id": int(thread_id)}) or {}
+        # 3. State HUD composition
+        world_data = rpg_world_state_collection.find_one({"thread_id": thread_id}) or {}
         players = session_db.get("player_stats", {})
-        p_data = players.get(str(user_id)) or list(players.values())[0] if players else {}
-        
-        hp_str = f"{p_data.get('hp', 0)}/{p_data.get('max_hp', 100)}"
-        mp_str = f"{p_data.get('mp', 0)}/{p_data.get('max_mp', 50)}"
+        p_data = players.get(str(user_id)) or (next(iter(players.values())) if players else {})
 
         locs = world_data.get("locations", {})
         active_loc = next((l['name'] for l in locs.values() if l.get('status') == 'active'), "Unknown")
@@ -90,11 +81,11 @@ class WebRPGEngine:
         hud_update = (
             f"[SYSTEM STATE UPDATE: Turn {current_turn_id} | Time: {time_str}]\n"
             f"[LOCATION: {active_loc} | QUEST: {active_q}]\n"
-            f"[STATUS: {p_data.get('name', 'Player')} - HP {hp_str} | MP {mp_str}]\n"
-            "(Remind the user of these stats ONLY if relevant to the action.)"
+            f"{RPGEngine._format_party_status(session_db, user_id)}\n"
+            "(Use a player's user_id for tools that take one. Remind players of these stats ONLY if relevant to the action.)"
         )
 
-        # 5. Pacing and Social Pressure
+        # 4. Pacing and Social Pressure
         story_mode = session_db.get("story_mode", False)
         mechanics_instr = "**MODE: STORY**" if story_mode else "**MODE: STANDARD**"
         reroll_instr = "Reroll requested." if is_reroll else ""
@@ -132,9 +123,10 @@ class WebRPGEngine:
             reroll_instruction=reroll_instr + social_pressure
         )
 
+        # The list only ever holds this turn, so tool calls and results always stay paired.
         messages.append({"role": "user", "content": full_prompt})
 
-        # 6. Tool Loop Execution
+        # 5. Tool Loop Execution
         turns = 0
         text_content = ""
 
@@ -162,7 +154,7 @@ class WebRPGEngine:
                     args = {}
 
                 # Execute local web-adapted tools
-                res_txt = await self._execute_tool_web(thread_id, fn_name, args, story_mode, is_reroll, user_id, roll_events)
+                res_txt = await self._execute_tool_web(thread_id, fn_name, args, story_mode, is_reroll, user_id, roll_events, players)
                 tool_results.append({
                     "role": "tool",
                     "tool_call_id": tc.id,
@@ -186,26 +178,26 @@ class WebRPGEngine:
         narrative_parsed, choices_parsed = parse_narrative_response(text_content)
         clean_text = re.sub(r'\n{3,}', '\n\n', narrative_parsed)
 
-        # 7. Save turn & snapshot world state
+        # 6. Save turn & snapshot world state
         self.memory_manager.save_turn(
             int(thread_id), user_name, prompt, clean_text,
             user_message_id=None, bot_message_id=None, current_turn_id=current_turn_id
         )
         await self.memory_manager.snapshot_world_state(int(thread_id), current_turn_id)
 
-        # 8. Run Scribe in background (no self.bot needed)
+        # 7. Run Scribe in background (no self.bot needed)
         active_list = world_data.get("npcs", {})
         active_npc_names = [n["name"] for n in active_list.values() if n.get("status") == "active"]
         player_name = p_data.get('name', 'Player')
         asyncio.create_task(self._run_scribe_web(int(thread_id), clean_text, player_name, active_npc_names))
 
-        # 9. Extract dynamic suggested actions
+        # 8. Extract dynamic suggested actions
         if choices_parsed:
             suggested_actions = choices_parsed
         else:
             suggested_actions = await self._generate_suggested_options(clean_text)
 
-        # 10. Load updated stats & inventory to return to web client
+        # 9. Load updated stats & inventory to return to web client
         session_updated = rpg_sessions_collection.find_one({"thread_id": int(thread_id)})
         world_updated = rpg_world_state_collection.find_one({"thread_id": int(thread_id)}) or {}
         inv_updated = rpg_inventory_collection.find_one({"user_id": int(user_id)})
@@ -227,7 +219,8 @@ class WebRPGEngine:
             "inventory": inv_updated.get("items", []) if inv_updated else []
         }
 
-    async def _execute_tool_web(self, thread_id: int, fn_name: str, args: dict, story_mode: bool, is_reroll: bool, user_id: int, roll_events: list) -> str:
+    async def _execute_tool_web(self, thread_id: int, fn_name: str, args: dict, story_mode: bool, is_reroll: bool, user_id: int, roll_events: list, players: dict | None = None) -> str:
+        players = players or {}
         try:
             if fn_name == "roll_d20":
                 if story_mode:
@@ -260,13 +253,13 @@ class WebRPGEngine:
                 return tools.update_world_entity(str(thread_id), **clean_args)
 
             if fn_name == "grant_item_to_player": 
-                # Ensure it targets the active web user
-                args["user_id"] = str(user_id)
+                # Only party members can be targeted; anything else goes to the acting player
+                args["user_id"] = self._target_user_id(args, players, user_id)
                 return tools.grant_item_to_player(**args)
 
             if fn_name == "modify_player_stats":
                 args.pop('thread_id', None)
-                args["user_id"] = str(user_id)
+                args["user_id"] = self._target_user_id(args, players, user_id)
                 return "Story Mode" if story_mode else tools.modify_player_stats(str(thread_id), **args)
 
             if fn_name == "recall_memory":

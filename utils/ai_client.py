@@ -7,7 +7,7 @@ Controlled by the AI_PROVIDER env var:
   - "ollama"     → Local Ollama server (OpenAI-compatible endpoint)
   - "groq"       → Groq cloud (ultra-fast inference, free tier)
   - "openrouter" → OpenRouter (access to many free models)
-  - "deepseek"   → DeepSeek API (very generous free tier)
+  - "deepseek"   → DeepSeek API (paid; cheap, with automatic prompt caching)
 
 All AI modules should import get_client, MAIN_MODEL, and FAST_MODEL from here.
 
@@ -62,10 +62,12 @@ _PROVIDERS = {
     "deepseek": {
         "base_url": "https://api.deepseek.com/v1",
         "env_key": "DEEPSEEK_API_KEY",
-        "main_model": "deepseek-chat",
-        "fast_model": "deepseek-chat",
+        # deepseek-chat is no longer listed by DeepSeek. Flash handles every role well;
+        # set AI_MAIN_MODEL="deepseek-v4-pro" for the Game Master if narration needs more (~4.4x the price).
+        "main_model": "deepseek-flash",
+        "fast_model": "deepseek-flash",
         "max_retries": 0,
-        "rate_limit": None,  # Very generous free tier
+        "rate_limit": None,  # High concurrency limit; no client-side throttle needed
     },
 }
 
@@ -124,6 +126,69 @@ class _GlobalCooldown:
 _global_cooldown = _GlobalCooldown()
 
 
+# ---------------------------------------------------------------------------
+# Token usage tracking
+# ---------------------------------------------------------------------------
+# Running totals per call site, for this process. The bot and the dashboard are
+# separate processes, so each keeps its own totals; the log lines cover both.
+_usage_totals: dict[str, dict[str, int]] = {}
+
+
+def _caller_label() -> str:
+    """'module.function' of the code that called throttled_create."""
+    import sys
+    frame = sys._getframe(2)  # 0: this function, 1: throttled_create, 2: its caller
+    module = frame.f_globals.get("__name__", "?").rsplit(".", 1)[-1]
+    return f"{module}.{frame.f_code.co_name}"
+
+
+def _cache_split(usage) -> tuple[int | None, int | None]:
+    """(cache_hit_tokens, cache_miss_tokens) from a usage object, or None where the provider does not report it."""
+    hit = getattr(usage, "prompt_cache_hit_tokens", None)  # DeepSeek
+    miss = getattr(usage, "prompt_cache_miss_tokens", None)
+    if hit is None:  # OpenAI-style providers report cached tokens here
+        details = getattr(usage, "prompt_tokens_details", None)
+        hit = getattr(details, "cached_tokens", None) if details is not None else None
+        if hit is not None and getattr(usage, "prompt_tokens", None) is not None:
+            miss = usage.prompt_tokens - hit
+    return hit, miss
+
+
+def record_usage(response, label: str) -> None:
+    """Logs one call's token usage and adds it to the per-call-site totals. Never raises."""
+    try:
+        usage = getattr(response, "usage", None)
+        if usage is None:
+            return
+        prompt = getattr(usage, "prompt_tokens", 0) or 0
+        completion = getattr(usage, "completion_tokens", 0) or 0
+        hit, miss = _cache_split(usage)
+
+        t = _usage_totals.setdefault(label, {"calls": 0, "prompt": 0, "completion": 0, "cache_hit": 0, "cache_miss": 0})
+        t["calls"] += 1
+        t["prompt"] += prompt
+        t["completion"] += completion
+        t["cache_hit"] += hit or 0
+        t["cache_miss"] += miss or 0
+
+        cache_str = ""
+        if hit is not None:
+            rate = hit / prompt if prompt else 0.0
+            cache_str = f" | cache {hit}/{prompt} ({rate:.0%})"
+        logger.info(
+            f"[AI usage] {label} | {getattr(response, 'model', None) or MAIN_MODEL} | "
+            f"in {prompt} out {completion}{cache_str} | site total: {t['calls']} calls, "
+            f"in {t['prompt']} out {t['completion']}"
+        )
+    except Exception as e:
+        logger.debug(f"Usage tracking failed: {e}")
+
+
+def usage_summary() -> dict[str, dict[str, int]]:
+    """Copy of this process's per-call-site token totals."""
+    return {k: dict(v) for k, v in _usage_totals.items()}
+
+
 async def throttled_create(create_fn, max_retries: int = 2):
     """
     Wrap any client.chat.completions.create() call with the rate limiter.
@@ -138,18 +203,23 @@ async def throttled_create(create_fn, max_retries: int = 2):
     callable, it is awaited once with no retry.
     """
     import inspect
+    label = _caller_label()
     # Legacy path: caller already evaluated the coroutine — no retry possible
     if inspect.iscoroutine(create_fn):
         await _rate_limiter.acquire()
         await _global_cooldown.wait()
-        return await create_fn
+        response = await create_fn
+        record_usage(response, label)
+        return response
 
     # Preferred path: callable factory — fresh coroutine per attempt
     await _rate_limiter.acquire()
     await _global_cooldown.wait()
     for attempt in range(max_retries + 1):
         try:
-            return await create_fn()
+            response = await create_fn()
+            record_usage(response, label)
+            return response
         except Exception as e:
             error_str = str(e)
             if "429" in error_str and attempt < max_retries:

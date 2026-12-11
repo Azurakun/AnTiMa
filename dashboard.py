@@ -1030,8 +1030,6 @@ async def create_web_campaign(req: WebRPGCreateRequest, request: Request):
         }
         await run_sync_db(lambda: rpg_world_state_collection.insert_one(world_state))
         
-        await web_rpg_engine.get_or_create_session(thread_id, session_data, "Start")
-        
         mechanics = "2. **Story Mode Active:** NO DICE." if req.story_mode else "2. **Standard Mode:** Use `roll_d20` for risks."
         sys_prompt = prompts.ADVENTURE_START.format(
             scenario_name=req.scenario,

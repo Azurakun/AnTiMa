@@ -23,6 +23,7 @@ from .proactive_chat import _initiate_conversation
 from .personality_updater import personality_update_loop, update_guild_personality
 from .server_context_learner import update_server_lore_summary
 from .utils import perform_web_search, identify_visual_content
+from cogs.rpg_system.quickstart import looks_like_rpg_setup
 
 logger = logging.getLogger(__name__)
 
@@ -283,6 +284,20 @@ class AIChatCog(commands.Cog, name="AIChat"):
             if self.bot.user in message.mentions:
                 await message.reply("💤 Disabled.")
             return
+
+        # A freeform game request ("Let's play a roleplaying game...") sent to the bot or posted in
+        # the RPG channel: offer to run it as an adventure instead of chatting about it.
+        rpg_cog = self.bot.get_cog("RPGAdventureCog")
+        if rpg_cog and getattr(rpg_cog, "quickstart", None) and (
+            is_targeted or message.channel.id == guild_config.get("rpg_channel_id")
+        ):
+            request = message.clean_content.replace(f'@{self.bot.user.name}', '').strip()
+            if looks_like_rpg_setup(request):
+                await rpg_cog.quickstart.offer(
+                    message, request,
+                    chat_fallback=lambda: handle_single_user_response(self, message, request, message.author),
+                )
+                return
 
         # Skip expensive AI check for direct interactions (mentions, replies)
         if not is_targeted and not await should_bot_respond_ai_check(self, self.bot, None, message):

@@ -15,6 +15,7 @@ from .config import RPG_CLASSES
 from .ui import AdventureSetupView, CloseVoteView
 from .memory import RPGContextManager
 from .engine import RPGEngine
+from .quickstart import QuickstartManager, QuickstartModal, SETUP_STATUS
 from .utils import RPGLogger
 from . import prompts, tools
 import os
@@ -28,11 +29,13 @@ class RPGAdventureCog(commands.Cog):
         self.scribe_model = None
         self.engine = None
         self.memory_manager = None
-        
+        self.quickstart = None
+
         try:
             get_client()  # Validates GEMINI_API_KEY is present
             self.memory_manager = RPGContextManager()
             self.engine = RPGEngine(bot, memory_manager=self.memory_manager)
+            self.quickstart = QuickstartManager(self.engine)
             print("✅ RPG System Online (Gemini Architecture).")
         except Exception as e:
             print(f"❌ Failed to load RPG System: {e}")
@@ -153,6 +156,12 @@ class RPGAdventureCog(commands.Cog):
             return await interaction.followup.send("⚠️ Admin must set channel first using `/config rpg`.", ephemeral=True)
         view = AdventureSetupView(self.bot, interaction.user)
         view.message = await interaction.followup.send(content=f"⚔️ **RPG Lobby** {interaction.user.mention}", embed=view._get_party_embed(), view=view)
+
+    @rpg_group.command(name="quick", description="Start an adventure from your own prompt. The AI sets up the rest.")
+    async def rpg_quick(self, interaction: discord.Interaction):
+        if not self.quickstart:
+            return await interaction.response.send_message("⚠️ The RPG system is not available right now.", ephemeral=True)
+        await interaction.response.send_modal(QuickstartModal(self.quickstart))
 
     @rpg_group.command(name="world", description="Inspect World State & Quests.")
     async def rpg_world(self, interaction: discord.Interaction):
@@ -324,7 +333,12 @@ class RPGAdventureCog(commands.Cog):
         session = rpg_sessions_collection.find_one({"thread_id": message.channel.id})
         if session and message.author.id in session.get("players", []):
             if not session.get("active", True): return
-            
+            if session.get("status") == SETUP_STATUS:
+                # Still setting up from a freeform prompt: replies answer the setup questions.
+                if self.quickstart:
+                    await self.quickstart.handle_message(message, session)
+                return
+
             prompt = f"{message.author.name}: {message.content}"
             await self.engine.process_turn(
                 channel=message.channel, 

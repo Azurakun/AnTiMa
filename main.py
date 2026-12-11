@@ -35,6 +35,7 @@ class AnTiMaBot(commands.Bot):
             'cogs.rpg_system',         # RPG System (Folder)
             'cogs.stats_cog',          # Dashboard Stats
             'cogs.admin_cog',          # Moderation
+            'cogs.scam_guard_cog',     # Hacked-account scam detection
             'cogs.welcome_cog',
             'cogs.reminders_cog',
             'cogs.logging_cog',
