@@ -1,8 +1,6 @@
 # cogs/rpg_system/memory.py
 import asyncio
-import math
 import re
-import hashlib
 from datetime import datetime, timezone
 
 from utils.db import (
@@ -12,29 +10,42 @@ from utils.db import (
     rpg_inventory_collection
 )
 from utils.timezone_manager import get_local_time
+from utils.ai_client import embed
+from utils.vector_search import cosine_similarity, rank_documents
 from . import prompts
 
-# ---------------------------------------------------------------------------
-# Pure-Python n-gram hash embedding — zero pip dependencies, no conflicts.
-# Uses character 3-grams hashed into a 256-dim space and L2-normalised.
-# Cosine similarity works well for short English text (RPG memories).
-# Embedding dimension: 256
-# ---------------------------------------------------------------------------
-EMBED_DIM = 256
+def turn_text(turn) -> str:
+    return f"[{turn['user_name']}]: {turn['input']}\n[DM]: {turn['output']}"
 
-def _embed_text_sync(text: str) -> list[float]:
-    """Embeds text using character 3-gram hashing into a 256-dim vector."""
-    text = text.lower()[:2000]
-    vec = [0.0] * EMBED_DIM
-    for i in range(len(text) - 2):
-        gram = text[i:i+3]
-        h = int(hashlib.md5(gram.encode()).hexdigest(), 16) % EMBED_DIM
-        vec[h] += 1.0
-    # L2 normalise
-    magnitude = math.sqrt(sum(x * x for x in vec))
-    if magnitude > 0:
-        vec = [x / magnitude for x in vec]
-    return vec
+
+def _turn_cost(turn) -> float:
+    return len(turn_text(turn)) * 0.3  # rough tokens
+
+
+def pick_transcript(history, start_turn_id, budget, keep_ratio=0.5):
+    """
+    Chooses which recent turns go into the prompt. Returns (turns, first_turn_id).
+
+    The transcript starts at a fixed turn and grows as turns are added, so the text
+    sent last turn is still the start of the text sent this turn and the provider's
+    prompt cache keeps hitting. Only when it outgrows the budget are old turns
+    dropped, in one batch, down to keep_ratio of the budget. That breaks the cache
+    once per batch instead of on every turn. The caller saves first_turn_id as the
+    session's transcript_start_turn so the next turn starts from the same place.
+    """
+    if not history:
+        return [], None
+    kept = history
+    if start_turn_id is not None:
+        kept = [t for t in history if (t.get("turn_id") or 0) >= start_turn_id]
+        if not kept:  # the start turn was rewound away
+            kept = history
+    total = sum(_turn_cost(t) for t in kept)
+    if total > budget:
+        while len(kept) > 1 and total > budget * keep_ratio:
+            total -= _turn_cost(kept[0])
+            kept = kept[1:]
+    return kept, kept[0].get("turn_id")
 
 
 class RPGContextManager:
@@ -42,45 +53,26 @@ class RPGContextManager:
         # model parameter kept for API compatibility — no longer used
         self.model = None
         self.max_tokens = 1_000_000
-        self.embed_dim = EMBED_DIM
-        self.HISTORY_TOKEN_BUDGET = 2500
+        # Transcript size, in rough tokens. See pick_transcript for how it is trimmed.
+        self.HISTORY_TOKEN_BUDGET = 6000
 
     def _cosine_similarity(self, v1, v2):
-        if not v1 or not v2 or len(v1) != len(v2):
-            return 0.0
-        dot_product = sum(a * b for a, b in zip(v1, v2))
-        magnitude1 = math.sqrt(sum(a * a for a in v1))
-        magnitude2 = math.sqrt(sum(b * b for b in v2))
-        if magnitude1 == 0 or magnitude2 == 0:
-            return 0.0
-        return dot_product / (magnitude1 * magnitude2)
-
-    async def _get_embedding(self, text: str) -> list[float] | None:
-        """Gets semantic embedding via utils.ai_client (with fallback to local n-gram)."""
-        try:
-            from utils.ai_client import get_embedding
-            return await get_embedding(text)
-        except Exception as e:
-            print(f"[RPG Embed Error] {e}")
-            loop = asyncio.get_running_loop()
-            return await loop.run_in_executor(None, _embed_text_sync, text)
-
+        return cosine_similarity(v1, v2)
 
     async def store_memory(self, thread_id, text, metadata=None):
-        vector = await self._get_embedding(text)
-        if not vector:
-            return
+        vector, model = await embed(text)
         doc = {
             "thread_id": int(thread_id),
             "text": text,
             "vector": vector,
+            "embed_model": model,
             "timestamp": datetime.utcnow(),
             "metadata": metadata or {}
         }
-        rpg_vector_memory_collection.insert_one(doc)
+        await asyncio.to_thread(rpg_vector_memory_collection.insert_one, doc)
 
     async def clear_thread_vectors(self, thread_id):
-        rpg_vector_memory_collection.delete_many({"thread_id": int(thread_id)})
+        await asyncio.to_thread(rpg_vector_memory_collection.delete_many, {"thread_id": int(thread_id)})
 
     async def purge_memories(self, thread_id, cutoff_timestamp, from_turn_id=None):
         query = {"thread_id": int(thread_id)}
@@ -96,7 +88,7 @@ class RPGContextManager:
 
         if conditions:
             query["$or"] = conditions
-            rpg_vector_memory_collection.delete_many(query)
+            await asyncio.to_thread(rpg_vector_memory_collection.delete_many, query)
 
     async def purge_memories_since(self, thread_id, cutoff_timestamp):
         await self.purge_memories(thread_id, cutoff_timestamp)
@@ -122,19 +114,13 @@ class RPGContextManager:
         return count
 
     async def retrieve_relevant_memories(self, thread_id, query_text, limit=5, threshold=0.60):
-        query_vector = await self._get_embedding(query_text)
-        if not query_vector:
-            return []
-
-        candidates = list(rpg_vector_memory_collection.find({"thread_id": int(thread_id)}))
-        results = []
-        for mem in candidates:
-            score = self._cosine_similarity(query_vector, mem['vector'])
-            if score >= threshold:
-                results.append((score, mem['text']))
-
-        results.sort(key=lambda x: x[0], reverse=True)
-        return [r[1] for r in results[:limit]]
+        candidates = await asyncio.to_thread(
+            lambda: list(rpg_vector_memory_collection.find({"thread_id": int(thread_id)}))
+        )
+        ranked = await rank_documents(query_text, candidates, text_key="text",
+                                      collection=rpg_vector_memory_collection,
+                                      threshold=threshold, limit=limit)
+        return [doc["text"] for _, doc in ranked]
 
     def save_turn(self, thread_id, user_name, user_input, ai_output,
                   user_message_id=None, bot_message_id=None, current_turn_id=None):
@@ -197,6 +183,7 @@ class RPGContextManager:
         )
 
     async def archive_old_turns(self, thread_id, session_data):
+        """Moves the oldest turns into searchable memory. Returns True if it changed turn_history."""
         history = session_data.get("turn_history", [])
         if len(history) > 40:
             to_archive = history[:5]
@@ -234,10 +221,13 @@ class RPGContextManager:
                 summary,
                 metadata={"type": "archived_history", "max_turn_id": max_turn}
             )
-            rpg_sessions_collection.update_one(
+            await asyncio.to_thread(
+                rpg_sessions_collection.update_one,
                 {"thread_id": int(thread_id)},
                 {"$set": {"turn_history": remaining}}
             )
+            return True
+        return False
 
     async def generate_suggested_options(self, narrative_text: str) -> list[str]:
         try:
@@ -287,9 +277,25 @@ class RPGContextManager:
             if len(items) > 12:
                 item_str += f" (+{len(items)-12} more)"
 
+            # Gear this campaign's character started with (freeform setup). Kept on the profile,
+            # not in the cross-campaign inventory, so it does not follow the player into other games.
+            gear = stats.get("starting_gear") or []
+            gear_line = ""
+            if gear:
+                gear_line = "   - **Gear:** " + "; ".join(
+                    f"{g.get('name')} ({g.get('description')})" if g.get("description") else str(g.get("name"))
+                    for g in gear if isinstance(g, dict) and g.get("name")
+                ) + "\n"
+            extra = ""
+            if stats.get("age"):
+                extra += f"   - **Age:** {stats['age']}\n"
+            if stats.get("skills"):
+                extra += f"   - **Skills:** {', '.join(map(str, stats['skills']))}\n"
+
             profile_txt = (
                 f"👤 **{name}** ({p_class}) [{pronouns}]\n"
                 f"   - **HP:** {stats.get('hp', 100)}/{stats.get('max_hp', 100)} | **MP:** {stats.get('mp', 50)}/{stats.get('max_mp', 50)}\n"
+                f"{extra}{gear_line}"
                 f"   - **Inventory:** {item_str}\n"
                 f"   - **App:** {appearance}\n"
                 f"   - **Personality:** {personality}\n"
@@ -419,28 +425,14 @@ class RPGContextManager:
         if logger: logger(thread_id, "system", "Building Memory Context...")
 
         lore = session_data.get("lore", "Standard Fantasy Setting")
-        player_context = self._format_player_profiles(session_data)
-        world_sheet, world_debug = self._format_world_sheet(thread_id, current_user_input)
+        player_context = await asyncio.to_thread(self._format_player_profiles, session_data)
+        world_sheet, world_debug = await asyncio.to_thread(self._format_world_sheet, thread_id, current_user_input)
 
-        history = session_data.get("turn_history", [])
-        text_log_reversed = []
-        current_cost = 0
-
-        for i in range(len(history) - 1, -1, -1):
-            turn = history[i]
-            turn_text = f"[{turn['user_name']}]: {turn['input']}\n[DM]: {turn['output']}\n"
-            cost = len(turn_text) * 0.3
-
-            if current_cost + cost > self.HISTORY_TOKEN_BUDGET:
-                break
-
-            is_latest = (i == len(history) - 1)
-            tag = " <--- [CURRENT MOMENT]" if is_latest else ""
-            entry = f"[{turn['user_name']}]: {turn['input']}\n[DM]: {turn['output']}{tag}"
-            text_log_reversed.insert(0, entry)
-            current_cost += cost
-
-        recent_history = "\n\n".join(text_log_reversed)
+        transcript, transcript_start = pick_transcript(
+            session_data.get("turn_history", []), session_data.get("transcript_start_turn"),
+            self.HISTORY_TOKEN_BUDGET,
+        )
+        recent_history = "\n\n".join(turn_text(t) for t in transcript)
 
         if logger: logger(thread_id, "system", "Retrieving Vector Memories...")
         active_loc_list = world_debug.get("active_locs", [])
@@ -470,7 +462,8 @@ class RPGContextManager:
         debug_data = {
             "world_entities": world_debug,
             "rag_hits_count": len(rag_memories),
-            "rag_previews": [m[:50] + "..." for m in rag_memories]
+            "rag_previews": [m[:50] + "..." for m in rag_memories],
+            "transcript_start": transcript_start,
         }
 
         return context, debug_data

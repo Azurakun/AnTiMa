@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from utils.db import rpg_sessions_collection, rpg_web_tokens_collection
+from utils.db import rpg_web_tokens_collection
 
 if TYPE_CHECKING:
     from .engine import RPGEngine
@@ -43,6 +43,8 @@ class DynamicActionView(discord.ui.View):
             self.add_item(button)
 
     async def action_callback(self, interaction: discord.Interaction, action: str):
+        if self.user and interaction.user.id != self.user.id:
+            return await interaction.response.send_message("⚠️ Only the adventure's player can choose.", ephemeral=True)
         await interaction.response.defer()
 
         # Disable buttons on the original message to prevent double-clicks
@@ -79,32 +81,23 @@ class DynamicActionView(discord.ui.View):
 
 # --- ADVENTURE SETUP UI ---
 class AdventureSetupView(discord.ui.View):
+    """Single-player: the person who ran /rpg start sets up and plays the adventure."""
     def __init__(self, bot, owner: discord.Member):
-        super().__init__(timeout=600) # 10 minute timeout for lobby
+        super().__init__(timeout=600)
         self.bot = bot
         self.owner = owner
-        self.players = [owner]
         self.message = None
 
-    def _get_party_embed(self) -> discord.Embed:
-        embed = discord.Embed(title="⚔️ Adventure Lobby", description="Gathering the party...", color=discord.Color.blue())
-        players_list = "\n".join([f"- {p.mention}" for p in self.players])
-        embed.add_field(name="Current Party Members", value=players_list, inline=False)
-        embed.set_footer(text="The Host can start the setup via the Web Dashboard when ready.")
+    def embed(self) -> discord.Embed:
+        embed = discord.Embed(title="⚔️ New Adventure", color=discord.Color.blue(),
+                              description="Set up your story and character on the web, then play it here.")
+        embed.set_footer(text="Want the AI to set it up from a description instead? Use /rpg quick.")
         return embed
-
-    @discord.ui.button(label="Join Party", style=discord.ButtonStyle.blurple, emoji="🙋")
-    async def join_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if interaction.user not in self.players:
-            self.players.append(interaction.user)
-            await interaction.response.edit_message(embed=self._get_party_embed(), view=self)
-        else:
-            await interaction.response.send_message("You are already in the party!", ephemeral=True)
 
     @discord.ui.button(label="Start Web Setup", style=discord.ButtonStyle.green, emoji="🌐")
     async def start_web_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id != self.owner.id:
-            return await interaction.response.send_message("⚠️ Only the host can initiate the game setup.", ephemeral=True)
+            return await interaction.response.send_message("⚠️ Only the player who ran this can set it up.", ephemeral=True)
         
         # Generate token and link for the Web Dashboard
         token = str(uuid.uuid4())
@@ -119,63 +112,10 @@ class AdventureSetupView(discord.ui.View):
         # Hardcoding the URL structure to match your dashboard.py logic
         url = f"http://0.0.0.0:8000/rpg/setup?token={token}"
         
-        await interaction.response.send_message(f"**Host:** Click [here]({url}) to configure the adventure and characters!", ephemeral=True)
+        await interaction.response.send_message(f"Click [here]({url}) to configure the adventure and characters!", ephemeral=True)
         
         # Disable buttons once setup begins
         for item in self.children:
             item.disabled = True
         await interaction.message.edit(view=self)
-        self.stop()
-
-
-# --- CLOSE VOTE UI ---
-class CloseVoteView(discord.ui.View):
-    def __init__(self, cog, thread_id: int, voter_id: int, players: list[int], owner_id: int):
-        super().__init__(timeout=86400) # 24 hour timeout for voting
-        self.cog = cog
-        self.thread_id = thread_id
-        self.players = players
-        self.owner_id = owner_id
-        self.votes = {voter_id}
-
-    def _get_vote_str(self) -> str:
-        required_votes = max(1, len(self.players))
-        return f"Votes to end: {len(self.votes)} / {required_votes}"
-
-    @discord.ui.button(label="Vote to End Session", style=discord.ButtonStyle.danger, emoji="🛑")
-    async def vote_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        # Allow the owner to bypass the vote entirely
-        if interaction.user.id == self.owner_id:
-            self.votes.add(interaction.user.id)
-            await self._execute_closure(interaction)
-            return
-
-        if interaction.user.id not in self.players:
-            return await interaction.response.send_message("You are not part of this adventure.", ephemeral=True)
-            
-        self.votes.add(interaction.user.id)
-        
-        # Check if we have a majority/unanimous vote
-        if len(self.votes) >= len(self.players):
-            await self._execute_closure(interaction)
-        else:
-            await interaction.response.edit_message(content=f"Vote to end? ({self._get_vote_str()})", view=self)
-
-    async def _execute_closure(self, interaction: discord.Interaction):
-        # Update database state
-        rpg_sessions_collection.update_one({"thread_id": self.thread_id}, {"$set": {"active": False}})
-        
-        # Try to lock and archive the thread
-        channel = interaction.guild.get_channel(self.thread_id) or interaction.guild.get_thread(self.thread_id)
-        if channel:
-            await channel.send("📕 **Adventure Archived by Party Vote (or Game Master mandate).**")
-            try:
-                await channel.edit(locked=True, archived=True)
-            except discord.Forbidden:
-                pass # Bot might lack permissions to lock threads in some servers
-        
-        # Disable the view
-        for item in self.children:
-            item.disabled = True
-        await interaction.response.edit_message(content="Session closed.", view=self)
         self.stop()

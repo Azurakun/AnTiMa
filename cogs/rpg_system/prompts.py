@@ -1,8 +1,10 @@
 # cogs/rpg_system/prompts.py
 
 # --- 1. INITIAL SYSTEM BOOT ---
+# Layout matters for cost: providers with prefix caching (DeepSeek, OpenAI) only reuse the
+# part of the prompt that is identical to the previous request's start. So the fixed rules
+# come first and {memory_block} (which changes every turn) comes last. Keep it that way.
 SYSTEM_PRIME = """SYSTEM: BOOTING DUNGEON MASTER CORE.
-{memory_block}
 
 === 🛑 IDENTITY & ROLE PROTOCOL ===
 1. **ROLE:** You are the Dungeon Master (DM) and the Director of a living world.
@@ -24,7 +26,26 @@ SYSTEM_PRIME = """SYSTEM: BOOTING DUNGEON MASTER CORE.
 
 === 🛑 NPC AGENCY ===
 1. If the user is silent/passive, NPCs MUST react (inquire, get annoyed, leave).
+
+{style_block}{memory_block}
 """
+
+# Story preferences a player gave when setting up a game from a freeform prompt
+# (see quickstart.py). Fixed for the whole campaign, so it sits before the memory block
+# and stays inside the cached prefix.
+STYLE_BLOCK = """=== ✍️ PLAYER'S STORY PREFERENCES (HIGHEST PRIORITY) ===
+The player asked for the following. Where these conflict with any other instruction in this
+conversation (perspective, length, pacing, inventing complications, formatting), follow these.
+{rules}
+
+"""
+
+
+def build_system_prompt(session_db: dict, memory_block: str) -> str:
+    """The Game Master's system prompt: fixed rules, the campaign's story preferences, then this turn's context."""
+    rules = [str(r).strip() for r in (session_db.get("style_rules") or []) if str(r).strip()]
+    style_block = STYLE_BLOCK.format(rules="\n".join(f"- {r}" for r in rules)) if rules else ""
+    return SYSTEM_PRIME.format(style_block=style_block, memory_block=memory_block)
 
 # --- 2. SCRIBE (Background Entity Extraction) ---
 SCRIBE_ANALYSIS = """You are the Scribe, an expert AI that silently observes a story and meticulously updates a structured world state using function calls.
@@ -71,7 +92,7 @@ ADVENTURE_START = """You are the DM. **SCENARIO:** {scenario_name}. **LORE:** {l
 **INSTRUCTION:** Start the adventure now. 
 1. **Opening Shot:** Paint the scene. Lighting, weather, atmosphere.
 2. **The Hook:** Introduce the immediate situation.
-3. **Perspective:** 2nd Person ('You...').
+3. **Perspective:** 2nd Person ('You...'), unless the player's story preferences ask for another.
 4. **Wait:** Stop and wait for user input.
 
 **RESPONSE STRUCTURE (CRITICAL):**
@@ -120,9 +141,16 @@ You MUST wrap your response in XML tags exactly as shown below:
 {reroll_instruction}"""
 
 # --- 6. MEMORY CONTEXT BLOCK ---
+# Ordered from least to most changing, so the cached prefix reaches as far as possible:
+# scenario/lore never change, the transcript only grows, while protagonists (HP, inventory),
+# the world sheet (picked by the current input) and recalled memories change every turn.
 CONTEXT_BLOCK = """=== 🧠 SYSTEM CONTEXT ===
 **SCENARIO:** {scenario}
 **LORE:** {lore}
+
+=== 📜 LIVE TRANSCRIPT (THE PRESENT TRUTH) ===
+{recent_history}
+(The last exchange above is the CURRENT MOMENT.)
 
 === 🎭 PROTAGONISTS ===
 {player_context}
@@ -130,9 +158,55 @@ CONTEXT_BLOCK = """=== 🧠 SYSTEM CONTEXT ===
 === 🌍 WORLD STATE ===
 {world_sheet}
 
-=== 📜 LIVE TRANSCRIPT (THE PRESENT TRUTH) ===
-{recent_history}
-
 === 🗄️ RELEVANT MEMORIES ===
 {memory_text}
 === END CONTEXT ==="""
+# --- 6. FREEFORM SETUP (quickstart.py) ---
+# Not passed through .format(), so the JSON braces below are literal.
+SETUP_ANALYSIS = """You are setting up a role-playing game from a player's freeform request. You will later be
+its Game Master. Read the whole conversation (the player's request, your previous setup drafts,
+and the player's replies) and produce the CURRENT setup as one JSON object.
+
+Return ONLY this JSON object, no markdown fences and no commentary:
+{
+  "title": "Short adventure title, at most 6 words",
+  "scenario": "One line: genre and premise",
+  "lore": "The world and premise in 3-6 sentences, keeping every detail the player gave",
+  "opening": "Where and how the first scene begins, 1-3 sentences",
+  "story_mode": true,
+  "character": {
+    "name": "", "pronouns": "", "age": "", "class": "Short role, e.g. Gunslinger",
+    "appearance": "", "personality": "", "backstory": "",
+    "skills": ["2-5 short skills that follow from the request"],
+    "hp": 100, "mp": 50
+  },
+  "starting_gear": [{"name": "", "description": ""}],
+  "style_rules": ["Instructions for how to write every reply, e.g. 'Narrate in third person.'"],
+  "assumptions": ["Each detail you filled in that the player did not state, as a plain sentence"],
+  "questions": ["Only what you cannot safely assume; empty when nothing is needed"],
+  "user_confirmed": false
+}
+
+RULES
+1. Keep the player's own details and wording. Never drop something they wrote.
+2. style_rules: turn every instruction about HOW to write into a rule: perspective, prose style,
+   dialogue, length, pacing, what to leave out (chapter headings, closing questions or prompts),
+   and who decides what happens next. If the player says not to overdo the story or that they
+   decide what happens next, include a rule to cover only the immediate moment and stop without
+   inventing new events, choices, or questions for them. Add no rules the player did not ask for.
+3. questions: ask ONLY about information that would change the story and that is missing,
+   unclear, or contradictory, such as a character described with mixed pronouns. At most 3,
+   each short and answerable in a few words. Everything else, fill in sensibly and list it in
+   assumptions. Do not ask about things the player can easily change later.
+4. assumptions: every value you chose yourself (age, stats, mode, starting location, and so on)
+   must appear here, so the player can see and correct it. Never present a guess as a fact.
+5. story_mode: true means no dice rolls (pure narrative), false means dice for risky actions.
+   If the player did not say, choose what fits the request and list it as an assumption.
+6. If the player tells you to decide, assume, or "just pick", answer the open questions yourself,
+   move each answer to assumptions (say it was your choice), and leave questions empty.
+7. When the player answers a question or changes something, update the setup and drop the
+   question. Keep everything else from your previous draft.
+8. user_confirmed: true ONLY when the player's latest message approves your previous draft as
+   is (for example "yes", "looks good", "start") and asks for no change. Otherwise false.
+9. Write in the same language the player uses.
+"""

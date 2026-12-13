@@ -1,9 +1,9 @@
 # AnTiMa - The Interactive AI Discord Bot
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Discord.py-3.0-7289DA?style=for-the-badge&logo=discord&logoColor=white" alt="Discord.py">
+  <img src="https://img.shields.io/badge/Discord.py-2.7-7289DA?style=for-the-badge&logo=discord&logoColor=white" alt="Discord.py">
   <img src="https://img.shields.io/badge/Python-3.11+-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python">
-  <img src="https://img.shields.io/badge/Google-Gemini_AI-4285F4?style=for-the-badge&logo=google&logoColor=white" alt="Gemini AI">
+  <img src="https://img.shields.io/badge/AI-Gemini_|_Groq_|_OpenRouter_|_DeepSeek_|_Ollama-4285F4?style=for-the-badge" alt="AI providers">
 </p>
 
 **AnTiMa** is not just another Discord bot; it's a fully interactive companion for your server, powered by Google's Gemini AI. With a customizable personality, a deep and engaging RPG system, and a suite of powerful moderation and utility tools, AnTiMa is designed to bring your community to life. It also features a web-based dashboard for easy management.
@@ -30,22 +30,24 @@ The core of AnTiMa is its advanced AI chat functionality, designed for natural a
 
 ### ⚔️ Immersive RPG System
 
-Dive into limitless adventures with a persistent, AI-driven role-playing game.
+Dive into limitless adventures with a persistent, AI-driven role-playing game. Adventures are single-player and played in Discord: each one gets a private thread where only its player can act.
 
 -   **Dynamic World**: The AI Game Master creates and manages a world with evolving quests, NPCs, and locations.
--   **Web Dashboard**: A full-featured web interface to create new adventures, manage characters, and inspect the game state.
+-   **Web Story Details**: Set up an adventure's story and character, manage personas, and inspect or edit the world (NPCs, quests, locations, events) on the web. Playing happens in Discord.
 -   **Character Personas**: Create and save your own characters to use in different adventures.
 -   **Persistent State**: The bot remembers everything that happens in the game world, from player actions to NPC relationships.
 -   **Dynamic Action UI**: The AI generates context-aware action buttons (e.g., "Examine the mysterious altar" or "Try to persuade the guard"), providing an intuitive way to play. This can be toggled off for a classic text-based experience.
+-   **Start From Your Own Prompt**: Paste a freeform request ("Let's play a roleplaying game. I'm a student teleported to...") by @mentioning the bot or posting in the RPG channel, or use `/rpg quick`. The bot opens a private thread and works out the world, your character, starting gear and how you want the story written (perspective, length, dialogue). It lists every assumption it made and asks only what it can't safely assume. Answer, correct it, or press "You decide"; the game starts once you approve the final setup.
 -   **Slash Commands**:
     -   `/rpg start`: Start a new RPG adventure.
+    -   `/rpg quick`: Start an adventure from a freeform prompt.
     -   `/rpg world`: Inspect the current state of the game world.
     -   `/rpg rewind`: (GM) Rewind the story to a previous turn.
     -   `/rpg sync`: Re-synchronize the game state from the chat history.
     -   `/rpg web_new`: Create a new adventure using the web dashboard.
     -   `/rpg personas`: Manage your saved character personas.
     -   `/rpg uimode`: (GM) Switch between button and text-based UI.
-    -   `/rpg end`: End the current adventure.
+    -   `/rpg end`: End the current adventure (its player only).
 
 ### 💮 Anime Gacha Game
 
@@ -78,6 +80,11 @@ A collection of tools to manage and enhance your server.
 -   **Slash Commands**:
     -   `/mod kick` / `/mod ban`: (Mod) Kick or ban a user.
     -   `/mod purge`: (Mod) Delete a number of messages.
+-   **Scam Guard**: Catches hacked accounts that post fake giveaways. It looks for scam wording with unknown links, disguised or lookalike links, and the same image or link posted in 3+ channels within a minute (which catches screenshot-only scams). The account gets your review role, its recent messages are deleted in every channel, and staff get a report with a transcript. Weaker signs, and anything from staff accounts, are only reported. No AI calls.
+    -   `/scam setup`: (Admin) Choose the review role, report channel, how far back to delete (default 30 minutes), and optional alert-only mode. The bot's own role must be above the review role.
+    -   `/scam clear`: (Admin) Remove the review role once a member has their account back.
+    -   `/scam off`: (Admin) Turn it off.
+    -   Right-click a message → Apps → **Mark as scam**: (Mod) Do the same for a scam the guard missed.
 
 ### 🌐 Web Dashboard
 
@@ -87,6 +94,7 @@ A powerful web-based interface for managing the bot and viewing stats.
 -   **RPG Management**: Create and manage RPG sessions, characters, and worlds.
 -   **Configuration**: Configure bot settings directly from the web.
 -   **Log Viewer**: View live bot logs for debugging.
+-   **Login**: The admin pages (`/`) are protected by `DASHBOARD_PASSWORD`. If it is not set, they are disabled. Public pages (`/chat` and the setup links the bot sends) give each browser its own signed identity cookie.
 
 ---
 
@@ -124,7 +132,9 @@ Follow these instructions to get a copy of the bot up and running on your own ma
     ```env
     DISCORD_TOKEN="YOUR_DISCORD_BOT_TOKEN_HERE"
     GEMINI_API_KEY="YOUR_GEMINI_API_KEY_HERE"
-    MONGO_URL="YOUR_MONGODB_CONNECTION_STRING_HERE"
+    MONGO_URI="YOUR_MONGODB_CONNECTION_STRING_HERE"
+    DASHBOARD_PASSWORD="A_LONG_RANDOM_PASSWORD"
+    DASHBOARD_SECRET_KEY="A_RANDOM_SECRET"   # python -c "import secrets; print(secrets.token_hex(32))"
     ```
 
 4.  **Run the bot:**
@@ -133,7 +143,17 @@ Follow these instructions to get a copy of the bot up and running on your own ma
     python main.py
     ```
 
-    Your bot should now be online, and the web dashboard should be accessible at `http://localhost:8000`.
+    Your bot should now be online, and the web dashboard should be accessible at `http://localhost:8000` (log in with `DASHBOARD_PASSWORD`).
+
+    With Docker, run `docker compose up -d --build` instead; it starts MongoDB for you.
+
+### Development
+
+```bash
+pip install -r requirements-dev.txt
+ruff check .
+pytest
+```
 
 ---
 
