@@ -250,7 +250,7 @@ class QuickstartManager:
         await thread.add_user(owner)
         conversation = [{"role": "user", "content": request}]
         doc = self.engine.new_session_doc(
-            thread.id, guild.id, owner, "Setting up an adventure", [owner], {}, "Setup", "",
+            thread.id, guild.id, owner, "Setting up an adventure", {}, "Setup", "",
             status=SETUP_STATUS, setup=None, setup_conversation=conversation,
         )
         await asyncio.to_thread(rpg_sessions_collection.insert_one, doc)

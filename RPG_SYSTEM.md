@@ -1,19 +1,19 @@
 # AnTiMa RPG System Architecture & Guide
 
-Welcome to the comprehensive guide on the **AnTiMa RPG System**. This document outlines the inner workings, database structures, AI engines, processes, and interfaces that drive the immersive multiplayer tabletop role-playing experience built into the AnTiMa Discord Bot.
+Welcome to the comprehensive guide on the **AnTiMa RPG System**. This document outlines the inner workings, database structures, AI engines, processes, and interfaces that drive the immersive single-player tabletop role-playing experience built into the AnTiMa Discord Bot.
 
 ---
 
 ## 🛠️ System Overview & Flow
 
-The AnTiMa RPG system uses a hybrid architecture combining a **Discord Bot Interface** for gameplay and notifications with a **FastAPI Web Dashboard** for configuration, lobby assembly, memory inspection, and live log streaming.
+The AnTiMa RPG system uses a hybrid architecture combining a **Discord Bot Interface** for gameplay and notifications with a **FastAPI Web Dashboard** for story and character setup, memory inspection, and live log streaming.
 
 ### 🔄 End-to-End Game Flow
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor Player as Players & Host
+    actor Player as Player
     participant Discord as Discord Interface
     participant DB as MongoDB Database
     participant Web as Web Dashboard
@@ -21,15 +21,14 @@ sequenceDiagram
     participant Scribe as Scribe (Fast Model)
 
     Player->>Discord: Run `/rpg start` command
-    Discord-->>Player: Render Lobby Embed & Join Button
-    Player->>Discord: Click "Join Party" (Lobby lists participants)
-    Player->>Discord: Click "Start Web Setup" (Owner only)
+    Discord-->>Player: Render setup embed
+    Player->>Discord: Click "Start Web Setup"
     Discord-->>Player: Send temporary web token link
     Player->>Web: Access Web Setup Form
-    Player->>Web: Configure scenario, lore, mode, and characters
+    Player->>Web: Configure scenario, lore, mode, and character
     Web->>DB: Insert `create_rpg_web` task (pending status)
     Engine->>DB: Poller picks up pending task (sets to processing)
-    Engine->>Discord: Create private thread & add players
+    Engine->>Discord: Create private thread & add the player
     Engine->>Engine: Initialize session & warm up context
     Engine->>Discord: Describe start scene & wait for user input
     Note over Player, Discord: GAME LOOP STARTS
@@ -178,7 +177,7 @@ If databases are cleared or the engine becomes corrupted, this tool allows resto
 ### 3. Mode Toggle & End
 - `/rpg mode [Standard / Story]`: Toggles standard mode (which triggers dice checks and HP calculations) versus story mode (which focuses purely on narrative pacing and disables stats mechanics).
 - `/rpg uimode [Buttons / Text]`: Switches game views between interactive proposed buttons and traditional text chat.
-- `/rpg end`: Begins a vote-to-end lobby closure, locking and archiving the thread on approval.
+- `/rpg end`: The adventure's player ends it, locking and archiving the thread.
 
 ---
 
@@ -188,5 +187,5 @@ If databases are cleared or the engine becomes corrupted, this tool allows resto
 - [engine.py (Dungeon Master Engine Core)](file:///a:/Project/VANT%20PROJECT/AnTiMa/cogs/rpg_system/engine.py) — Drives the LLM prompting loop, tool calls, and text distribution.
 - [memory.py (Context & Vector Manager)](file:///a:/Project/VANT%20PROJECT/AnTiMa/cogs/rpg_system/memory.py) — Handles trigram hash embeddings, RAG searches, context creation, and rewinding.
 - [tools.py (Engine Callbacks / Actions)](file:///a:/Project/VANT%20PROJECT/AnTiMa/cogs/rpg_system/tools.py) — Implements DB-level actions like healing, inventory checks, and world updates.
-- [ui.py (Discord Components)](file:///a:/Project/VANT%20PROJECT/AnTiMa/cogs/rpg_system/ui.py) — Renders lobbies, vote configurations, and button interfaces.
+- [ui.py (Discord Components)](file:///a:/Project/VANT%20PROJECT/AnTiMa/cogs/rpg_system/ui.py) — Renders the setup embed and button interfaces.
 - [dashboard.py (FastAPI App & Management API)](file:///a:/Project/VANT%20PROJECT/AnTiMa/dashboard.py) — Manages custom pages, memory views, SSE logging streams, and setup tokens.

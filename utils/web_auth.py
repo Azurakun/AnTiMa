@@ -4,7 +4,7 @@ Authentication helpers for the web dashboard.
 
 - Admin access: a password (DASHBOARD_PASSWORD) exchanged for a signed,
   expiring session cookie.
-- Web players (chat / web RPG): a server-issued, signed user ID cookie, so a
+- Web chat users: a server-issued, signed user ID cookie, so a
   client can no longer claim an arbitrary user_id.
 
 Cookies are signed with HMAC-SHA256 using DASHBOARD_SECRET_KEY. If that is not

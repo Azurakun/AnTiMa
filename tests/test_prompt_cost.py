@@ -92,3 +92,34 @@ def test_consecutive_turns_share_rules_lore_and_transcript_as_prefix(monkeypatch
     assert "It creaks open." in shared
     # What changes every turn sits after the transcript.
     assert second.index("Dust swirls.") < second.index("Alice HP 60/100") < second.index("Guard, Thief")
+
+
+def _turn(i, size=100):
+    return {"turn_id": i, "user_name": "Alice", "input": f"action {i}", "output": "x" * size}
+
+
+def test_transcript_grows_from_a_fixed_start_then_drops_old_turns_in_one_batch():
+    budget = 200  # ~6 turns of these sizes
+    history, start, starts = [], None, []
+    for i in range(1, 21):
+        history.append(_turn(i))
+        kept, start = memory_mod.pick_transcript(history, start, budget)
+        assert kept[-1]["turn_id"] == i
+        assert sum(memory_mod._turn_cost(t) for t in kept) <= budget
+        starts.append(start)
+
+    changes = [i for i in range(1, len(starts)) if starts[i] != starts[i - 1]]
+    # The start moves only now and then, and by several turns at once.
+    assert 2 <= len(changes) <= 6
+    assert all(starts[i] - starts[i - 1] >= 2 for i in changes)
+
+
+def test_transcript_survives_a_rewind_past_its_start():
+    history = [_turn(i) for i in range(1, 4)]
+    kept, start = memory_mod.pick_transcript(history, 10, budget=10_000)
+    assert [t["turn_id"] for t in kept] == [1, 2, 3] and start == 1
+
+
+def test_transcript_keeps_the_latest_turn_even_if_it_is_huge():
+    kept, start = memory_mod.pick_transcript([_turn(1), _turn(2, size=5000)], None, budget=200)
+    assert [t["turn_id"] for t in kept] == [2] and start == 2

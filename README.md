@@ -30,10 +30,10 @@ The core of AnTiMa is its advanced AI chat functionality, designed for natural a
 
 ### ⚔️ Immersive RPG System
 
-Dive into limitless adventures with a persistent, AI-driven role-playing game.
+Dive into limitless adventures with a persistent, AI-driven role-playing game. Adventures are single-player and played in Discord: each one gets a private thread where only its player can act.
 
 -   **Dynamic World**: The AI Game Master creates and manages a world with evolving quests, NPCs, and locations.
--   **Web Dashboard**: A full-featured web interface to create new adventures, manage characters, and inspect the game state.
+-   **Web Story Details**: Set up an adventure's story and character, manage personas, and inspect or edit the world (NPCs, quests, locations, events) on the web. Playing happens in Discord.
 -   **Character Personas**: Create and save your own characters to use in different adventures.
 -   **Persistent State**: The bot remembers everything that happens in the game world, from player actions to NPC relationships.
 -   **Dynamic Action UI**: The AI generates context-aware action buttons (e.g., "Examine the mysterious altar" or "Try to persuade the guard"), providing an intuitive way to play. This can be toggled off for a classic text-based experience.
@@ -47,7 +47,7 @@ Dive into limitless adventures with a persistent, AI-driven role-playing game.
     -   `/rpg web_new`: Create a new adventure using the web dashboard.
     -   `/rpg personas`: Manage your saved character personas.
     -   `/rpg uimode`: (GM) Switch between button and text-based UI.
-    -   `/rpg end`: End the current adventure.
+    -   `/rpg end`: End the current adventure (its player only).
 
 ### 💮 Anime Gacha Game
 
@@ -94,7 +94,7 @@ A powerful web-based interface for managing the bot and viewing stats.
 -   **RPG Management**: Create and manage RPG sessions, characters, and worlds.
 -   **Configuration**: Configure bot settings directly from the web.
 -   **Log Viewer**: View live bot logs for debugging.
--   **Login**: The admin pages (`/`) are protected by `DASHBOARD_PASSWORD`. If it is not set, they are disabled. Public pages (`/chat`, `/play`, and the setup links the bot sends) give each browser its own signed identity cookie.
+-   **Login**: The admin pages (`/`) are protected by `DASHBOARD_PASSWORD`. If it is not set, they are disabled. Public pages (`/chat` and the setup links the bot sends) give each browser its own signed identity cookie.
 
 ---
 

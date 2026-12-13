@@ -14,12 +14,47 @@ from utils.ai_client import embed
 from utils.vector_search import cosine_similarity, rank_documents
 from . import prompts
 
+def turn_text(turn) -> str:
+    return f"[{turn['user_name']}]: {turn['input']}\n[DM]: {turn['output']}"
+
+
+def _turn_cost(turn) -> float:
+    return len(turn_text(turn)) * 0.3  # rough tokens
+
+
+def pick_transcript(history, start_turn_id, budget, keep_ratio=0.5):
+    """
+    Chooses which recent turns go into the prompt. Returns (turns, first_turn_id).
+
+    The transcript starts at a fixed turn and grows as turns are added, so the text
+    sent last turn is still the start of the text sent this turn and the provider's
+    prompt cache keeps hitting. Only when it outgrows the budget are old turns
+    dropped, in one batch, down to keep_ratio of the budget. That breaks the cache
+    once per batch instead of on every turn. The caller saves first_turn_id as the
+    session's transcript_start_turn so the next turn starts from the same place.
+    """
+    if not history:
+        return [], None
+    kept = history
+    if start_turn_id is not None:
+        kept = [t for t in history if (t.get("turn_id") or 0) >= start_turn_id]
+        if not kept:  # the start turn was rewound away
+            kept = history
+    total = sum(_turn_cost(t) for t in kept)
+    if total > budget:
+        while len(kept) > 1 and total > budget * keep_ratio:
+            total -= _turn_cost(kept[0])
+            kept = kept[1:]
+    return kept, kept[0].get("turn_id")
+
+
 class RPGContextManager:
     def __init__(self, model_unused=None):
         # model parameter kept for API compatibility — no longer used
         self.model = None
         self.max_tokens = 1_000_000
-        self.HISTORY_TOKEN_BUDGET = 2500
+        # Transcript size, in rough tokens. See pick_transcript for how it is trimmed.
+        self.HISTORY_TOKEN_BUDGET = 6000
 
     def _cosine_similarity(self, v1, v2):
         return cosine_similarity(v1, v2)
@@ -393,25 +428,11 @@ class RPGContextManager:
         player_context = await asyncio.to_thread(self._format_player_profiles, session_data)
         world_sheet, world_debug = await asyncio.to_thread(self._format_world_sheet, thread_id, current_user_input)
 
-        history = session_data.get("turn_history", [])
-        text_log_reversed = []
-        current_cost = 0
-
-        for i in range(len(history) - 1, -1, -1):
-            turn = history[i]
-            turn_text = f"[{turn['user_name']}]: {turn['input']}\n[DM]: {turn['output']}\n"
-            cost = len(turn_text) * 0.3
-
-            if current_cost + cost > self.HISTORY_TOKEN_BUDGET:
-                break
-
-            # No per-turn marker: an entry's text must not change on the next turn, or the
-            # cached prompt prefix breaks there. The template marks the current moment instead.
-            entry = f"[{turn['user_name']}]: {turn['input']}\n[DM]: {turn['output']}"
-            text_log_reversed.insert(0, entry)
-            current_cost += cost
-
-        recent_history = "\n\n".join(text_log_reversed)
+        transcript, transcript_start = pick_transcript(
+            session_data.get("turn_history", []), session_data.get("transcript_start_turn"),
+            self.HISTORY_TOKEN_BUDGET,
+        )
+        recent_history = "\n\n".join(turn_text(t) for t in transcript)
 
         if logger: logger(thread_id, "system", "Retrieving Vector Memories...")
         active_loc_list = world_debug.get("active_locs", [])
@@ -441,7 +462,8 @@ class RPGContextManager:
         debug_data = {
             "world_entities": world_debug,
             "rag_hits_count": len(rag_memories),
-            "rag_previews": [m[:50] + "..." for m in rag_memories]
+            "rag_previews": [m[:50] + "..." for m in rag_memories],
+            "transcript_start": transcript_start,
         }
 
         return context, debug_data

@@ -158,15 +158,26 @@ def test_tool_messages_stay_paired_and_do_not_leak_into_next_turn(rig):
     assert [m["role"] for m in state["calls"][2]] == ["system", "user"]
 
 
-def test_status_lists_every_player_with_ids(rig):
+def test_status_shows_only_the_owner(rig):
     eng, state = rig
-    state["replies"] = [model_reply(narrative("Bob acts."))]
-    asyncio.run(eng.process_turn(FakeChannel(), "Bob: heal", user=SimpleNamespace(id=BOB, name="Bob")))
+    state["replies"] = [model_reply(narrative("Alice acts."))]
+    asyncio.run(eng.process_turn(FakeChannel(), "Alice: heal", user=SimpleNamespace(id=ALICE, name="Alice")))
 
     user_prompt = state["calls"][0][1]["content"]
-    lines = [line for line in user_prompt.splitlines() if line.startswith(("[ACTING", "[PARTY"))]
-    assert lines[0] == f"[ACTING: Bob (user_id {BOB}) - HP 35/100 | MP 50/50]"
-    assert lines[1] == f"[PARTY: Alice (user_id {ALICE}) - HP 80/100 | MP 20/50]"
+    lines = [line for line in user_prompt.splitlines() if line.startswith("[PLAYER")]
+    assert lines == ["[PLAYER: Alice - HP 80/100 | MP 20/50]"]
+    assert "Bob" not in user_prompt
+
+
+def test_player_tools_always_target_the_owner(rig, monkeypatch):
+    eng, _ = rig
+    seen = []
+    monkeypatch.setattr(engine_mod.tools, "modify_player_stats",
+                        lambda thread_id, **args: seen.append(args["user_id"]) or "ok")
+    turn_state = {"owner_id": ALICE}
+    asyncio.run(eng._execute_tool(FakeChannel(), "modify_player_stats",
+                                  {"user_id": str(BOB), "hp_change": -5}, False, False, turn_state))
+    assert seen == [str(ALICE)]
 
 
 def test_simultaneous_turns_run_one_at_a_time(rig, monkeypatch):

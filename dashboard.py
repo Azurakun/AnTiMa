@@ -3,7 +3,6 @@ from fastapi import FastAPI, WebSocket, Request, HTTPException, Response
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
-from fastapi.encoders import jsonable_encoder
 import uvicorn
 import asyncio
 import json
@@ -32,20 +31,17 @@ from utils.db import (
     rpg_vector_memory_collection,
     ai_personal_memories_collection,
     ai_global_memories_collection,
-    rpg_inventory_collection,
     db 
 )
-from cogs.rpg_system.config import SCENARIOS, PREMADE_CHARACTERS, RPG_CLASSES
+from cogs.rpg_system.config import SCENARIOS, PREMADE_CHARACTERS
 from cogs.ai_chat.prompts import SYSTEM_PROMPT
 from cogs.ai_chat.memory_handler import load_user_memories, load_global_memories, summarize_and_save_memory
-from cogs.rpg_system.web_engine import WebRPGEngine
-from cogs.rpg_system import prompts, tools
+from cogs.rpg_system import tools
 from utils import web_auth
 
 web_chat_sessions_collection = db["web_chat_sessions"]
 web_identities_collection = db["web_identities"]  # Claimed web user IDs (one per browser identity)
 WebUserMock = namedtuple("WebUserMock", ["id", "name"])
-web_rpg_engine = WebRPGEngine()
 
 # --- WEB DATA MODELS ---
 
@@ -58,22 +54,6 @@ class WebChatMessageRequest(BaseModel):
     message: str
     image_base64: str | None = None
     mime_type: str | None = None
-
-class WebRPGCreateRequest(BaseModel):
-    user_id: str | None = None
-    user_name: str
-    title: str
-    scenario: str
-    lore: str
-    story_mode: bool
-    character: dict
-
-class WebRPGTurnRequest(BaseModel):
-    thread_id: str
-    user_id: str | None = None
-    user_name: str
-    prompt: str
-    is_reroll: bool = False
 
 app = FastAPI()
 templates = Jinja2Templates(directory="templates")
@@ -171,13 +151,6 @@ async def web_identity(req: IdentityRequest, request: Request, response: Respons
         response.set_cookie(web_auth.USER_COOKIE, web_auth.make_user_cookie(uid), max_age=web_auth.USER_SESSION_SECONDS,
                             httponly=True, samesite="lax", secure=_is_https(request))
     return {"user_id": str(uid)}
-
-async def _load_owned_web_session(thread_id: int, uid: int) -> dict:
-    """Loads a web RPG session the caller plays in, or raises 404."""
-    session = await run_sync_db(lambda: rpg_sessions_collection.find_one({"thread_id": thread_id}))
-    if not session or not session.get("is_web") or uid not in session.get("players", []):
-        raise HTTPException(status_code=404, detail="Campaign not found.")
-    return session
 
 def _valid_web_token(token: str, **extra) -> dict | None:
     """Finds an unexpired setup/persona token issued by the bot."""
@@ -930,240 +903,6 @@ async def send_chat_message(req: WebChatMessageRequest, request: Request):
         traceback.print_exc()
         return JSONResponse({"error": str(e)}, status_code=500)
 
-
-# --- WEB RPG ROUTES ---
-
-@app.get("/play", response_class=HTMLResponse)
-async def get_rpg_play_page(request: Request):
-    return templates.TemplateResponse(request=request, name="rpg_play.html")
-
-@app.get("/api/web_rpg/campaigns")
-async def get_web_campaigns(request: Request):
-    uid = get_web_uid(request)
-    try:
-        cursor = await run_sync_db(lambda: list(rpg_sessions_collection.find({"players": uid, "is_web": True}).sort("last_active", -1)))
-        campaigns = []
-        for doc in cursor:
-            campaigns.append({
-                "thread_id": str(doc.get("thread_id")),
-                "title": doc.get("title"),
-                "scenario": doc.get("scenario_type"),
-                "last_active": doc.get("last_active", datetime.utcnow()).strftime("%Y-%m-%d %H:%M"),
-                "is_active": doc.get("active", True),
-                "turn_count": len(doc.get("turn_history", []))
-            })
-        return JSONResponse(campaigns)
-    except Exception as e:
-        return JSONResponse({"error": str(e)}, status_code=500)
-
-@app.get("/api/web_rpg/config")
-async def get_rpg_config():
-    try:
-        return JSONResponse({
-            "scenarios": SCENARIOS,
-            "premades": PREMADE_CHARACTERS,
-            "classes": RPG_CLASSES
-        })
-    except Exception as e:
-        return JSONResponse({"error": str(e)}, status_code=500)
-
-@app.post("/api/web_rpg/create")
-async def create_web_campaign(req: WebRPGCreateRequest, request: Request):
-    uid = get_web_uid(request)
-    try:
-        thread_id = random.randint(10**17, 9 * 10**17)
-        c = req.character
-        profile = {
-            "name": c.get("name", req.user_name),
-            "class": c.get("class", "Freelancer"),
-            "hp": 100, "max_hp": 100,
-            "mp": 50, "max_mp": 50,
-            "stats": c.get("stats", {"STR": 10, "DEX": 10, "CON": 10, "INT": 10, "WIS": 10, "CHA": 10}),
-            "skills": ["Custom Action"],
-            "alignment": c.get("alignment", "Neutral Good"),
-            "backstory": c.get("backstory", "An adventurer seeking glory."),
-            "age": c.get("age", "20"),
-            "pronouns": c.get("pronouns", "They/Them"),
-            "appearance": c.get("appearance", "Standard adventurer clothing."),
-            "personality": c.get("personality", "Curious and brave."),
-            "hobbies": c.get("hobbies", "None")
-        }
-        session_data = {
-            "thread_id": thread_id,
-            "guild_id": 999999,
-            "owner_id": uid,
-            "owner_name": req.user_name,
-            "title": req.title,
-            "players": [uid],
-            "player_stats": {str(uid): profile},
-            "scenario_type": req.scenario,
-            "lore": req.lore,
-            "campaign_log": [],
-            "turn_history": [],
-            "created_at": datetime.utcnow(),
-            "last_active": datetime.utcnow(),
-            "active": True,
-            "delete_requested": False,
-            "story_mode": req.story_mode,
-            "total_turns": 0,
-            "is_web": True
-        }
-        await run_sync_db(lambda: rpg_sessions_collection.insert_one(session_data))
-        
-        world_state = {
-            "thread_id": thread_id,
-            "environment": {
-                "time": "08:00",
-                "weather": "Clear sky with mild breeze"
-            },
-            "story_log": [],
-            "quests": {},
-            "npcs": {},
-            "locations": {
-                "starting_point": {
-                    "name": "Starting Area",
-                    "details": "Where the adventure begins.",
-                    "status": "active"
-                }
-            },
-            "events": {}
-        }
-        await run_sync_db(lambda: rpg_world_state_collection.insert_one(world_state))
-        
-        mechanics = "2. **Story Mode Active:** NO DICE." if req.story_mode else "2. **Standard Mode:** Use `roll_d20` for risks."
-        sys_prompt = prompts.ADVENTURE_START.format(
-            scenario_name=req.scenario,
-            lore=req.lore,
-            mechanics=mechanics
-        )
-        
-        turn_result = await web_rpg_engine.process_web_turn(
-            thread_id=thread_id,
-            prompt=sys_prompt,
-            user_id=uid,
-            user_name="System"
-        )
-        
-        turn_result["thread_id"] = str(thread_id)
-        turn_result["title"] = req.title
-        
-        return JSONResponse(jsonable_encoder(turn_result))
-    except Exception as e:
-        traceback.print_exc()
-        return JSONResponse({"error": str(e)}, status_code=500)
-
-@app.get("/api/web_rpg/session/{thread_id}")
-async def get_web_rpg_session(thread_id: str, request: Request):
-    uid = get_web_uid(request)
-    try:
-        tid = int(thread_id)
-        session = await _load_owned_web_session(tid, uid)
-
-        world = await run_sync_db(lambda: rpg_world_state_collection.find_one({"thread_id": tid})) or {}
-        inv = await run_sync_db(lambda: rpg_inventory_collection.find_one({"user_id": uid}))
-        
-        clean_turns = []
-        for t in session.get("turn_history", []):
-            clean_turns.append({
-                "turn_id": t.get("turn_id"),
-                "user_name": t.get("user_name"),
-                "input": t.get("input"),
-                "output": t.get("output"),
-                "timestamp": t.get("timestamp").isoformat() if isinstance(t.get("timestamp"), datetime) else t.get("timestamp")
-            })
-            
-        suggested_actions = []
-        if clean_turns:
-            suggested_actions = await web_rpg_engine._generate_suggested_options(clean_turns[-1]["output"])
-        else:
-            suggested_actions = ["Begin the journey", "Check stats", "Observe surroundings"]
-            
-        return JSONResponse(jsonable_encoder({
-            "thread_id": str(tid),
-            "title": session.get("title"),
-            "scenario": session.get("scenario_type"),
-            "lore": session.get("lore"),
-            "active": session.get("active", True),
-            "story_mode": session.get("story_mode", False),
-            "player_stats": session.get("player_stats", {}),
-            "suggested_actions": suggested_actions,
-            "turn_history": clean_turns,
-            "world_state": {
-                "environment": world.get("environment", {}),
-                "quests": list(world.get("quests", {}).values()),
-                "npcs": list(world.get("npcs", {}).values()),
-                "locations": list(world.get("locations", {}).values()),
-                "events": list(world.get("events", {}).values()),
-                "story_log": world.get("story_log", [])
-            },
-            "inventory": inv.get("items", []) if inv else []
-        }))
-    except HTTPException:
-        raise
-    except Exception as e:
-        traceback.print_exc()
-        return JSONResponse({"error": str(e)}, status_code=500)
-
-@app.post("/api/web_rpg/turn")
-async def send_web_rpg_turn(req: WebRPGTurnRequest, request: Request):
-    uid = get_web_uid(request)
-    try:
-        tid = int(req.thread_id)
-        await _load_owned_web_session(tid, uid)
-
-        turn_result = await web_rpg_engine.process_web_turn(
-            thread_id=tid,
-            prompt=req.prompt,
-            user_id=uid,
-            user_name=req.user_name,
-            is_reroll=req.is_reroll
-        )
-        
-        await run_sync_db(lambda: rpg_sessions_collection.update_one(
-            {"thread_id": tid},
-            {"$set": {"last_active": datetime.utcnow()}}
-        ))
-        
-        return JSONResponse(jsonable_encoder(turn_result))
-    except HTTPException:
-        raise
-    except Exception as e:
-        traceback.print_exc()
-        return JSONResponse({"error": str(e)}, status_code=500)
-
-@app.post("/api/web_rpg/rewind")
-async def rewind_web_campaign(thread_id: str, turn_id: int, request: Request):
-    uid = get_web_uid(request)
-    try:
-        tid = int(thread_id)
-        session = await _load_owned_web_session(tid, uid)
-        if session.get("owner_id") != uid:
-            return JSONResponse({"error": "Only the campaign owner can rewind."}, status_code=403)
-        deleted_turns, rewind_ts = await run_sync_db(web_rpg_engine.memory_manager.trim_history, tid, int(turn_id))
-        
-        if rewind_ts:
-            await web_rpg_engine.memory_manager.purge_memories(tid, rewind_ts, from_turn_id=int(turn_id))
-            
-        return JSONResponse({"status": "success", "turn_id": turn_id})
-    except HTTPException:
-        raise
-    except Exception as e:
-        return JSONResponse({"error": str(e)}, status_code=500)
-
-@app.post("/api/web_rpg/end")
-async def end_web_campaign(thread_id: str, request: Request):
-    uid = get_web_uid(request)
-    try:
-        tid = int(thread_id)
-        session = await _load_owned_web_session(tid, uid)
-        if session.get("owner_id") != uid:
-            return JSONResponse({"error": "Only the campaign owner can end it."}, status_code=403)
-        await run_sync_db(lambda: rpg_sessions_collection.update_one({"thread_id": tid}, {"$set": {"active": False}}))
-        return JSONResponse({"status": "archived"})
-    except HTTPException:
-        raise
-    except Exception as e:
-        return JSONResponse({"error": str(e)}, status_code=500)
 
 # --- CONTROL ROUTES ---
 

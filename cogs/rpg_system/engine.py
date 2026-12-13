@@ -207,6 +207,12 @@ class RPGEngine:
             session_db, user_input, logger=RPGLogger.log
         )
         active_npcs = debug_data.get("world_entities", {}).get("active_npcs", [])
+        start = debug_data.get("transcript_start")
+        if start is not None and start != session_db.get("transcript_start_turn"):
+            await asyncio.to_thread(
+                rpg_sessions_collection.update_one,
+                {"thread_id": channel_id}, {"$set": {"transcript_start_turn": start}},
+            )
         RPGLogger.log(channel_id, "system", "Context Built", details={
             "components": list(debug_data.keys()),
             "rag_hits": debug_data.get("rag_hits_count", 0),
@@ -216,21 +222,15 @@ class RPGEngine:
         return [{"role": "system", "content": system_prime}], active_npcs
 
     @staticmethod
-    def _format_party_status(session_db, acting_user_id=None):
-        """One status line per player, acting player first, with the id tools need."""
+    def _format_player_status(session_db):
+        """The player's status line. Games are single-player: the owner is the player."""
         players = session_db.get("player_stats", {})
-        lines = []
-        for uid, p in players.items():
-            acting = acting_user_id is not None and str(acting_user_id) == str(uid)
-            line = (
-                f"[{'ACTING' if acting else 'PARTY'}: {p.get('name', 'Player')} (user_id {uid}) - "
-                f"HP {p.get('hp', 0)}/{p.get('max_hp', 100)} | MP {p.get('mp', 0)}/{p.get('max_mp', 50)}]"
-            )
-            if acting:
-                lines.insert(0, line)
-            else:
-                lines.append(line)
-        return "\n".join(lines) if lines else "[STATUS: No players registered]"
+        uid = str(session_db.get("owner_id"))
+        p = players.get(uid) or next(iter(players.values()), None)
+        if not p:
+            return "[STATUS: No player registered]"
+        return (f"[PLAYER: {p.get('name', 'Player')} - "
+                f"HP {p.get('hp', 0)}/{p.get('max_hp', 100)} | MP {p.get('mp', 0)}/{p.get('max_mp', 50)}]")
 
     async def process_turn(self, channel, prompt, user=None, is_reroll=False, message_id=None):
         lock = self.turn_locks.setdefault(channel.id, asyncio.Lock())
@@ -255,6 +255,7 @@ class RPGEngine:
             messages, active_npcs = await self._build_turn_messages(channel.id, session_db, prompt)
             session_data = self._turn_state(channel.id, session_db)
             session_data['active_npcs'] = active_npcs
+            session_data['owner_id'] = session_db.get('owner_id')
 
             if active_npcs:
                 await status.set(f"Recalling {', '.join(active_npcs[:2])}...")
@@ -275,8 +276,8 @@ class RPGEngine:
             hud_update = (
                 f"[SYSTEM STATE UPDATE: Turn {current_turn_id} | Time: {time_str}]\n"
                 f"[LOCATION: {active_loc} | QUEST: {active_q}]\n"
-                f"{self._format_party_status(session_db, user.id if user else None)}\n"
-                "(Use a player's user_id for tools that take one. Remind players of these stats ONLY if relevant to the action.)"
+                f"{self._format_player_status(session_db)}\n"
+                "(Remind the player of these stats ONLY if relevant to the action.)"
             )
 
             # --- Pacing Analysis ---
@@ -572,6 +573,9 @@ class RPGEngine:
                     result += " (NOTE: Use this canonical name in the narrative)."
                 return result
 
+            if fn_name in ("grant_item_to_player", "modify_player_stats") and session_data.get("owner_id"):
+                # Single-player: these always apply to the player, whatever id the model sent.
+                args["user_id"] = str(session_data["owner_id"])
             if fn_name == "grant_item_to_player": return await asyncio.to_thread(tools.grant_item_to_player, **args)
             if fn_name == "modify_player_stats":
                 args.pop('thread_id', None)
@@ -687,13 +691,13 @@ class RPGEngine:
         return await self.memory_manager.generate_suggested_options(narrative_text)
 
     @staticmethod
-    def new_session_doc(thread_id, guild_id, owner, title, players, player_stats, scenario_name, lore,
+    def new_session_doc(thread_id, guild_id, owner, title, player_stats, scenario_name, lore,
                         story_mode=False, **extra):
         """The session document every Discord campaign starts from."""
         now = datetime.utcnow()
         doc = {
             "thread_id": thread_id, "guild_id": guild_id, "owner_id": owner.id, "owner_name": owner.name,
-            "title": title, "players": [p.id for p in players], "player_stats": player_stats,
+            "title": title, "players": [owner.id], "player_stats": player_stats,
             "scenario_type": scenario_name, "lore": lore,
             "campaign_log": [], "turn_history": [], "npc_registry": [], "quest_log": [],
             "created_at": now, "last_active": now, "active": True,
@@ -702,7 +706,7 @@ class RPGEngine:
         doc.update(extra)
         return doc
 
-    async def create_adventure_thread(self, interaction, lore, players, profiles, scenario_name,
+    async def create_adventure_thread(self, interaction, lore, profile, scenario_name,
                                        story_mode=False, custom_title=None, manual_guild_id=None, manual_user=None):
         client = get_client()
 
@@ -742,13 +746,12 @@ class RPGEngine:
         thread = await channel.create_thread(
             name=title, type=discord.ChannelType.private_thread, auto_archive_duration=10080
         )
-        for p in players:
-            await thread.add_user(p)
+        await thread.add_user(owner)
 
-        player_stats_db = {str(p.id): profiles.get(p.id, RPG_CLASSES["Freelancer"]) for p in players}
+        player_stats_db = {str(owner.id): profile or RPG_CLASSES["Freelancer"]}
 
         session_data = self.new_session_doc(
-            thread.id, guild_id, owner, title, players, player_stats_db, scenario_name, lore, story_mode
+            thread.id, guild_id, owner, title, player_stats_db, scenario_name, lore, story_mode
         )
         await asyncio.to_thread(rpg_sessions_collection.insert_one, session_data)
 

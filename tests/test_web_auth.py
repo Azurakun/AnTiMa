@@ -67,12 +67,10 @@ def test_web_user_ids_stay_out_of_discord_range():
     ("/rpg/inspect/1", True),
     ("/ws", True),
     ("/chat", False),
-    ("/play", False),
     ("/login", False),
     ("/healthz", False),
     ("/api/rpg/persona/save", False),
     ("/api/rpg/submit", False),
-    ("/api/web_rpg/turn", False),
 ])
 def test_admin_path_classification(path, admin):
     assert web_auth.is_admin_path(path) is admin

@@ -61,7 +61,7 @@ def test_websocket_rejects_anonymous(client):
 def test_web_endpoints_require_identity_cookie(client):
     # A client-supplied user_id no longer grants access to anyone's data.
     assert client.get("/api/chat/history?user_id=123456789012345").status_code == 401
-    assert client.post("/api/web_rpg/rewind?thread_id=1&turn_id=1").status_code == 401
+    assert client.post("/api/chat/clear").status_code == 401
 
 
 def test_identity_issues_cookie_and_claims_legacy_id(client, monkeypatch):

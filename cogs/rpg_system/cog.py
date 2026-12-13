@@ -12,7 +12,7 @@ from utils.db import (
     rpg_world_state_collection, web_actions_collection, rpg_web_tokens_collection, db
 )
 from .config import RPG_CLASSES
-from .ui import AdventureSetupView, CloseVoteView
+from .ui import AdventureSetupView
 from .memory import RPGContextManager
 from .engine import RPGEngine
 from .quickstart import QuickstartManager, QuickstartModal, SETUP_STATUS
@@ -97,7 +97,7 @@ class RPGAdventureCog(commands.Cog):
                             "hobbies": c.get("hobbies", "None")
                         }
                         await self.engine.create_adventure_thread(
-                            interaction=None, lore=data["lore"], players=[user], profiles={user.id: profile},
+                            interaction=None, lore=data["lore"], profile=profile,
                             scenario_name=data["scenario"], story_mode=data["story_mode"],
                             custom_title=data["title"], manual_guild_id=guild.id, manual_user=user
                         )
@@ -155,7 +155,7 @@ class RPGAdventureCog(commands.Cog):
         if not config or "rpg_channel_id" not in config: 
             return await interaction.followup.send("⚠️ Admin must set channel first using `/config rpg`.", ephemeral=True)
         view = AdventureSetupView(self.bot, interaction.user)
-        view.message = await interaction.followup.send(content=f"⚔️ **RPG Lobby** {interaction.user.mention}", embed=view._get_party_embed(), view=view)
+        view.message = await interaction.followup.send(content=interaction.user.mention, embed=view.embed(), view=view)
 
     @rpg_group.command(name="quick", description="Start an adventure from your own prompt. The AI sets up the rest.")
     async def rpg_quick(self, interaction: discord.Interaction):
@@ -323,15 +323,15 @@ class RPGAdventureCog(commands.Cog):
             await interaction.channel.edit(locked=True, archived=True)
             await interaction.response.send_message("Session closed.", ephemeral=True)
         else:
-            view = CloseVoteView(self, interaction.channel.id, interaction.user.id, session.get("players", []), session['owner_id'])
-            await interaction.response.send_message(f"Vote to end?", view=view)
+            await interaction.response.send_message("⚠️ Only the adventure's player can end it.", ephemeral=True)
 
     @commands.Cog.listener()
     async def on_message(self, message):
         if message.author.bot or not isinstance(message.channel, discord.Thread): return
         
         session = rpg_sessions_collection.find_one({"thread_id": message.channel.id})
-        if session and message.author.id in session.get("players", []):
+        # Single-player: only the adventure's owner plays in its thread.
+        if session and message.author.id == session.get("owner_id"):
             if not session.get("active", True): return
             if session.get("status") == SETUP_STATUS:
                 # Still setting up from a freeform prompt: replies answer the setup questions.
