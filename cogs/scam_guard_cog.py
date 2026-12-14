@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 
 SPREAD_CHANNELS = 3          # Same content in this many channels...
 SPREAD_SECONDS = 60          # ...within this time means the account is being used to spam.
-ALERT_COOLDOWN = 600         # Seconds between "suspicious" alerts about the same member
+ALERT_COOLDOWN = 60          # Seconds between "suspicious" alerts about the same member
 MAX_TRACKED_MEMBERS = 5000
 SWEEP_LIMIT = 1000           # Newest messages to look through per channel
 

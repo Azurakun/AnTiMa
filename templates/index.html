@@ -1,503 +1,776 @@
 <!DOCTYPE html>
-<html lang="en" class="dark">
+<html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>AnTiMa Command Center</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script>
-        tailwind.config = {
-            darkMode: 'class',
-            theme: { extend: { colors: { 
-                discord: '#5865F2', 
-                darkbg: '#1a1b1e', 
-                card: '#2b2d31', 
-                sidebar: '#1e1f22',
-                hover: '#35373c', 
-                term: '#0c0c0c',
-                accent: '#5865F2',
-                success: '#23a559',
-                warning: '#f0b232',
-                danger: '#da373c',
-            } } }
-        }
-    </script>
-    <style>
-        ::-webkit-scrollbar { width: 6px; }
-        ::-webkit-scrollbar-track { background: transparent; }
-        ::-webkit-scrollbar-thumb { background: #404249; border-radius: 3px; }
-        ::-webkit-scrollbar-thumb:hover { background: #5865F2; }
-        .nav-item { transition: all 0.15s ease; border-radius: 8px; }
-        .nav-item:hover { background: rgba(88,101,242,0.08); }
-        .nav-item.active { background: rgba(88,101,242,0.15); color: #5865F2; border-left: 3px solid #5865F2; }
-        .stat-card { transition: all 0.2s ease; }
-        .stat-card:hover { transform: translateY(-2px); box-shadow: 0 8px 25px -5px rgba(0,0,0,0.3); }
-        .fade-in { animation: fadeIn 0.3s ease-in-out; }
-        @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
-        .terminal-line { font-family: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', monospace; }
-        .badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 9999px; font-size: 11px; font-weight: 600; }
-        .log-ERROR { color: #f87171; }
-        .log-WARNING { color: #fbbf24; }
-        .log-INFO { color: #34d399; }
-        .level-bg-ERROR { background: rgba(248,113,113,0.15); color: #f87171; }
-        .level-bg-WARNING { background: rgba(251,191,36,0.15); color: #fbbf24; }
-        .level-bg-INFO { background: rgba(52,211,153,0.1); color: #34d399; }
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AnTiMa Command Center</title>
+<style>
+:root {
+  color-scheme: dark;
+  --page: #0b0b0b;
+  --surface: #191919;
+  --surface-2: #222222;
+  --hover: #2a2a2a;
+  --ink: #efefef;
+  --ink-2: #9c9c9c;
+  --ink-3: #6f6f6f;
+  --grid: #303030;
+  --axis: #474747;
+  --ring: rgba(255,255,255,0.10);
+  --accent: #338ced;
+  --series-1: #338ced;   /* member -> AnTiMa */
+  --series-2: #e76624;   /* AnTiMa -> member */
+  --good: #0aac23;
+  --warning: #fbb315;
+  --critical: #dc3c3d;
+  --good-text: #53c556;
+  --radius: 10px;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font-size: 14px; line-height: 1.45; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+button, select, input { font: inherit; color: inherit; }
+.num { font-variant-numeric: tabular-nums; }
+.muted { color: var(--ink-2); }
+.faint { color: var(--ink-3); }
+.small { font-size: 12px; }
+
+/* layout */
+.app { display: grid; grid-template-columns: 220px 1fr; min-height: 100vh; }
+aside { background: var(--surface); border-right: 1px solid var(--ring); display: flex; flex-direction: column; position: sticky; top: 0; height: 100vh; }
+.brand { padding: 18px 18px 14px; font-weight: 650; font-size: 16px; }
+.brand span { color: var(--ink-2); font-weight: 400; }
+nav { padding: 4px 10px; display: flex; flex-direction: column; gap: 2px; flex: 1; }
+nav button, nav a { all: unset; cursor: pointer; padding: 8px 10px; border-radius: 7px; color: var(--ink-2); display: block; }
+nav button:hover, nav a:hover { background: var(--hover); color: var(--ink); text-decoration: none; }
+nav button.active { background: var(--surface-2); color: var(--ink); box-shadow: inset 2px 0 0 var(--accent); }
+nav .sep { height: 1px; background: var(--ring); margin: 8px 4px; }
+.botstatus { padding: 14px 18px; border-top: 1px solid var(--ring); font-size: 12px; }
+.status { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.status svg { width: 14px; height: 14px; }
+.status.good { color: var(--good-text); } .status.bad { color: var(--critical); } .status.warn { color: var(--warning); }
+
+main { min-width: 0; }
+header { position: sticky; top: 0; z-index: 5; background: rgba(11,11,11,0.92); backdrop-filter: blur(6px); border-bottom: 1px solid var(--ring);
+  display: flex; align-items: center; gap: 12px; padding: 12px 28px; flex-wrap: wrap; }
+header h1 { font-size: 17px; margin: 0; font-weight: 650; flex: 1; }
+.filters { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.seg { display: inline-flex; background: var(--surface); border: 1px solid var(--ring); border-radius: 8px; padding: 2px; }
+.seg button { all: unset; cursor: pointer; padding: 4px 10px; border-radius: 6px; color: var(--ink-2); font-size: 13px; }
+.seg button.on { background: var(--surface-2); color: var(--ink); font-weight: 600; }
+select, input[type=text], input[type=search] { background: var(--surface); border: 1px solid var(--ring); border-radius: 8px; padding: 6px 10px; outline: none; }
+select:focus, input:focus { border-color: var(--accent); }
+.btn { cursor: pointer; background: var(--surface-2); border: 1px solid var(--ring); border-radius: 8px; padding: 6px 12px; }
+.btn:hover { background: var(--hover); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.btn.danger { color: #ff8a8a; }
+.content { padding: 24px 28px 48px; display: flex; flex-direction: column; gap: 20px; max-width: 1500px; }
+.view { display: none; flex-direction: column; gap: 20px; }
+.view.on { display: flex; }
+
+.note { background: var(--surface); border: 1px solid var(--ring); border-radius: var(--radius); padding: 10px 14px; color: var(--ink-2); font-size: 13px; }
+.grid { display: grid; gap: 16px; }
+.g-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 1100px) { .g-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.g-2 { grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); }
+.g-3 { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+.card { background: var(--surface); border: 1px solid var(--ring); border-radius: var(--radius); padding: 16px 18px; min-width: 0; }
+.card h2 { font-size: 14px; margin: 0 0 2px; font-weight: 650; }
+.card .sub { color: var(--ink-2); font-size: 12px; margin: 0 0 12px; }
+.tile .label { color: var(--ink-2); font-size: 13px; }
+.tile .value { font-size: 28px; font-weight: 650; margin-top: 4px; }
+.tile .foot { font-size: 12px; color: var(--ink-2); margin-top: 2px; }
+.up { color: var(--good-text); } .down { color: #ff8a8a; }
+.empty { color: var(--ink-3); padding: 18px 0; text-align: center; }
+
+/* tables */
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-weight: 600; color: var(--ink-2); font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+td { padding: 8px; border-bottom: 1px solid var(--grid); vertical-align: middle; }
+td.r, th.r { text-align: right; font-variant-numeric: tabular-nums; }
+tr.click { cursor: pointer; } tr.click:hover td { background: var(--hover); }
+.who { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.who img, .who .ph { width: 28px; height: 28px; border-radius: 50%; flex: none; background: var(--surface-2); }
+.who .ph { display: grid; place-items: center; font-size: 12px; color: var(--ink-2); }
+.who b { font-weight: 600; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tag { display: inline-block; padding: 1px 7px; border-radius: 99px; font-size: 11px; background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--ring); white-space: nowrap; }
+.scroll { overflow: auto; }
+
+/* bars */
+.bars { display: flex; flex-direction: column; gap: 8px; }
+.bar-row { display: grid; grid-template-columns: minmax(90px, 160px) 1fr 56px; gap: 10px; align-items: center; }
+.bar-row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar-track { height: 10px; }
+.bar-fill { height: 10px; background: var(--series-1); border-radius: 0 4px 4px 0; min-width: 2px; }
+
+/* charts */
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; overflow: visible; }
+.legend { display: flex; gap: 16px; font-size: 12px; color: var(--ink-2); margin-bottom: 6px; flex-wrap: wrap; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+.tip { position: absolute; pointer-events: none; background: #0b0b0b; border: 1px solid var(--axis); border-radius: 8px; padding: 8px 10px; font-size: 12px; white-space: nowrap; z-index: 3; display: none; }
+.tip .t { color: var(--ink-2); margin-bottom: 4px; }
+.tip i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+
+.heat { display: grid; grid-template-columns: 36px repeat(24, 1fr); gap: 2px; font-size: 11px; color: var(--ink-2); }
+.heat div.c { height: 18px; border-radius: 3px; }
+.heat .hl { text-align: center; }
+.scale { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ink-2); margin-top: 8px; }
+.scale span.sw { width: 16px; height: 10px; border-radius: 2px; display: inline-block; }
+
+/* drawer */
+.drawer-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.55); z-index: 20; display: none; }
+.drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(760px, 100vw); background: var(--page); border-left: 1px solid var(--ring);
+  z-index: 21; overflow-y: auto; transform: translateX(100%); transition: transform .18s ease; }
+.drawer.on { transform: none; } .drawer-bg.on { display: block; }
+.drawer-head { position: sticky; top: 0; background: var(--page); padding: 16px 20px; border-bottom: 1px solid var(--ring); display: flex; align-items: center; gap: 12px; }
+.drawer-head h3 { margin: 0; font-size: 16px; flex: 1; }
+.drawer-body { padding: 20px; display: flex; flex-direction: column; gap: 16px; }
+.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px 16px; }
+.facts div span { display: block; color: var(--ink-2); font-size: 12px; }
+.facts div b { font-weight: 600; }
+
+/* servers */
+.srv-head { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; }
+.srv-head img, .srv-head .ph { width: 40px; height: 40px; border-radius: 12px; background: var(--surface-2); flex: none; display: grid; place-items: center; color: var(--ink-2); }
+.srv-head b { font-size: 15px; }
+.card.click { cursor: pointer; } .card.click:hover { border-color: var(--axis); }
+
+/* terminal */
+.term { background: #0b0b0b; border: 1px solid var(--ring); border-radius: var(--radius); height: 420px; overflow-y: auto; padding: 10px 12px;
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 12px; }
+.term div { display: flex; gap: 8px; padding: 1px 0; }
+.term .lv { width: 64px; flex: none; font-weight: 700; }
+.lv-ERROR, .lv-CRITICAL { color: #ff8a8a; } .lv-WARNING { color: var(--warning); } .lv-INFO { color: var(--good-text); } .lv-DEBUG { color: var(--ink-3); }
+.term .lg { color: #7fb5ef; flex: none; }
+.term .m { word-break: break-word; }
+
+.form { display: grid; gap: 14px; max-width: 760px; }
+.form label { display: block; font-size: 12px; color: var(--ink-2); margin-bottom: 4px; }
+.form .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.form input, .form select { width: 100%; }
+@media (max-width: 860px) { .app { grid-template-columns: 1fr; } aside { position: static; height: auto; } .g-2 { grid-template-columns: 1fr; } }
+</style>
 </head>
-<body class="bg-darkbg text-gray-200 font-sans antialiased min-h-screen flex">
+<body>
+<div class="app">
+  <aside>
+    <div class="brand">AnTiMa <span>Command Center</span></div>
+    <nav>
+      <button data-view="overview" class="active">Overview</button>
+      <button data-view="members">Members</button>
+      <button data-view="servers">Servers</button>
+      <button data-view="ai">AI usage</button>
+      <button data-view="rpg">RPG campaigns</button>
+      <button data-view="system">System &amp; logs</button>
+      <button data-view="settings">Settings</button>
+      <div class="sep"></div>
+      <a href="/chat" target="_blank" rel="noopener">Open web chat ↗</a>
+    </nav>
+    <div class="botstatus" id="botstatus"><span class="status warn">Checking…</span></div>
+  </aside>
 
-    <!-- Sidebar -->
-    <aside class="w-60 bg-sidebar border-r border-gray-800 flex flex-col fixed h-full z-40">
-        <div class="p-5 border-b border-gray-800">
-            <div class="flex items-center gap-3">
-                <div class="h-3 w-3 rounded-full bg-success animate-pulse shadow-[0_0_8px_#23a559]"></div>
-                <h1 class="text-lg font-bold text-white tracking-wide">AnTiMa <span class="text-accent text-sm font-medium">Admin</span></h1>
-            </div>
+  <main>
+    <header>
+      <h1 id="title">Overview</h1>
+      <div class="filters">
+        <select id="guild-filter" title="Server"><option value="">All servers</option></select>
+        <div class="seg" id="range">
+          <button data-days="7">7 days</button><button data-days="30" class="on">30 days</button><button data-days="90">90 days</button><button data-days="365">1 year</button>
         </div>
-        <nav class="flex-1 p-3 space-y-1">
-            <button onclick="switchTab('dashboard')" id="tab-dashboard" class="nav-item active w-full text-left px-4 py-2.5 text-sm font-medium flex items-center gap-3">
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zm10 0a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zm10 0a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"></path></svg>
-                Dashboard
-            </button>
-            <button onclick="switchTab('control')" id="tab-control" class="nav-item w-full text-left px-4 py-2.5 text-sm font-medium text-gray-400 flex items-center gap-3">
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
-                Configuration
-            </button>
-            <button onclick="showHistory()" id="tab-logs" class="nav-item w-full text-left px-4 py-2.5 text-sm font-medium text-gray-400 flex items-center gap-3">
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
-                Log Archives
-            </button>
-            <a href="/chat" target="_blank" class="nav-item w-full text-left px-4 py-2.5 text-sm font-medium text-accent hover:text-white flex items-center gap-3 border border-accent/20 bg-accent/5 mt-4 transition">
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"></path></svg>
-                Chat Interface
-            </a>
-        </nav>
-        <div class="p-4 border-t border-gray-800">
-            <div class="flex items-center gap-2 text-xs text-gray-500">
-                <span class="w-2 h-2 rounded-full bg-gray-600" id="ws-dot"></span>
-                <span id="ws-status">Connecting...</span>
-            </div>
+        <button class="btn danger" onclick="restartBot()" title="Restarts the dashboard web server">Restart dashboard</button>
+        <form method="post" action="/logout" style="margin:0"><button class="btn" type="submit">Log out</button></form>
+      </div>
+    </header>
+
+    <div class="content">
+      <!-- OVERVIEW -->
+      <section class="view on" id="view-overview">
+        <div class="note">Every number here counts only conversations with AnTiMa: messages members sent to AnTiMa that it answered (mentions, replies, chats it joined, RPG turns), the commands and buttons they used, and AnTiMa's replies. Members talking to each other are not counted. Tracking started when this version was deployed.</div>
+        <div class="grid g-tiles" id="tiles"></div>
+        <div class="card">
+          <h2>Messages per day</h2>
+          <p class="sub">Messages members sent to AnTiMa, and AnTiMa's replies to them</p>
+          <div class="chart" id="chart-daily"></div>
         </div>
-    </aside>
-
-    <!-- Main Content -->
-    <main class="ml-60 flex-1 min-h-screen">
-        <!-- Top Bar -->
-        <header class="sticky top-0 z-30 bg-darkbg/80 backdrop-blur-md border-b border-gray-800 px-8 py-4 flex justify-between items-center">
-            <h2 id="page-title" class="text-lg font-semibold text-white">Live Dashboard</h2>
-            <div class="flex items-center gap-3">
-                <button onclick="restartBot()" class="px-3 py-1.5 text-xs font-medium bg-danger/10 text-danger rounded-lg hover:bg-danger/20 transition border border-danger/20">Restart Bot</button>
-                <form method="post" action="/logout" class="inline"><button type="submit" class="px-3 py-1.5 text-xs font-medium bg-gray-800 text-gray-300 rounded-lg hover:bg-gray-700 transition border border-gray-700">Log out</button></form>
-            </div>
-        </header>
-
-        <div class="p-8 space-y-6">
-            <!-- DASHBOARD VIEW -->
-            <div id="dashboard-view" class="fade-in space-y-6">
-                <!-- Stats Grid -->
-                <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-                    <div class="stat-card bg-card p-5 rounded-xl border border-gray-800 cursor-pointer" onclick="showDetails('guilds')">
-                        <div class="flex items-center justify-between mb-3">
-                            <span class="text-xs font-semibold text-gray-500 uppercase tracking-wider">Servers</span>
-                            <span class="w-8 h-8 rounded-lg bg-accent/10 flex items-center justify-center text-accent">
-                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"></path></svg>
-                            </span>
-                        </div>
-                        <p class="text-3xl font-bold text-white" id="stat-guilds">0</p>
-                        <p class="text-xs text-gray-500 mt-1">View details &rarr;</p>
-                    </div>
-
-                    <div class="stat-card bg-card p-5 rounded-xl border border-gray-800">
-                        <div class="flex items-center justify-between mb-3">
-                            <span class="text-xs font-semibold text-gray-500 uppercase tracking-wider">Messages</span>
-                            <span class="w-8 h-8 rounded-lg bg-success/10 flex items-center justify-center text-success">
-                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"></path></svg>
-                            </span>
-                        </div>
-                        <p class="text-3xl font-bold text-white" id="stat-messages">0</p>
-                        <p class="text-xs text-gray-500 mt-1">Total processed</p>
-                    </div>
-
-                    <div class="stat-card bg-card p-5 rounded-xl border border-gray-800 cursor-pointer" onclick="showDetails('users')">
-                        <div class="flex items-center justify-between mb-3">
-                            <span class="text-xs font-semibold text-gray-500 uppercase tracking-wider">Users</span>
-                            <span class="w-8 h-8 rounded-lg bg-purple-500/10 flex items-center justify-center text-purple-400">
-                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197m13.5-9a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0z"></path></svg>
-                            </span>
-                        </div>
-                        <p class="text-3xl font-bold text-white" id="stat-users">0</p>
-                        <p class="text-xs text-gray-500 mt-1">View directory &rarr;</p>
-                    </div>
-
-                    <div class="stat-card bg-card p-5 rounded-xl border border-gray-800 cursor-pointer" onclick="showDetails('commands')">
-                        <div class="flex items-center justify-between mb-3">
-                            <span class="text-xs font-semibold text-gray-500 uppercase tracking-wider">Commands</span>
-                            <span class="w-8 h-8 rounded-lg bg-warning/10 flex items-center justify-center text-warning">
-                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"></path></svg>
-                            </span>
-                        </div>
-                        <p class="text-3xl font-bold text-white" id="stat-commands">0</p>
-                        <p class="text-xs text-gray-500 mt-1">View registry &rarr;</p>
-                    </div>
-                </div>
-
-                <!-- Activity + Terminal Row -->
-                <div class="grid grid-cols-1 xl:grid-cols-5 gap-4">
-                    <!-- Activity Feed -->
-                    <div class="xl:col-span-2 bg-card rounded-xl border border-gray-800 flex flex-col h-[460px]">
-                        <div class="px-5 py-3 border-b border-gray-800 flex items-center gap-2">
-                            <span class="w-2 h-2 rounded-full bg-success animate-pulse"></span>
-                            <h3 class="text-sm font-semibold text-gray-300">Live Activity</h3>
-                        </div>
-                        <ul id="activity-feed" class="flex-1 overflow-y-auto p-2 space-y-0.5"></ul>
-                    </div>
-
-                    <!-- Terminal -->
-                    <div class="xl:col-span-3 bg-term rounded-xl border border-gray-800 flex flex-col h-[460px]">
-                        <div class="px-4 py-2.5 border-b border-gray-800 flex justify-between items-center">
-                            <div class="flex items-center gap-2">
-                                <div class="flex gap-1.5">
-                                    <span class="w-2.5 h-2.5 rounded-full bg-danger/80"></span>
-                                    <span class="w-2.5 h-2.5 rounded-full bg-warning/80"></span>
-                                    <span class="w-2.5 h-2.5 rounded-full bg-success/80"></span>
-                                </div>
-                                <span class="text-xs text-gray-500 font-mono ml-2">system logs</span>
-                            </div>
-                            <div class="flex gap-2">
-                                <button onclick="downloadLogs()" class="text-xs text-gray-500 hover:text-white px-2 py-1 rounded transition">Save</button>
-                                <button onclick="clearConsole()" class="text-xs text-gray-500 hover:text-white px-2 py-1 rounded transition">Clear</button>
-                            </div>
-                        </div>
-                        <div id="terminal-logs" class="flex-1 p-4 overflow-y-auto text-[13px] space-y-0.5">
-                            <div class="text-success/60 animate-pulse text-sm">Awaiting data stream...</div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- RPG Campaigns -->
-                <div class="bg-card rounded-xl border border-gray-800 overflow-hidden">
-                    <div class="px-5 py-3 border-b border-gray-800 flex justify-between items-center">
-                        <h3 class="text-sm font-semibold text-gray-300">RPG Campaigns</h3>
-                        <div class="flex bg-darkbg rounded-lg p-0.5 border border-gray-700">
-                            <button onclick="filterRPG('active')" id="btn-active" class="px-3 py-1 text-xs font-medium rounded-md text-white bg-accent transition">Active</button>
-                            <button onclick="filterRPG('inactive')" id="btn-inactive" class="px-3 py-1 text-xs font-medium rounded-md text-gray-500 hover:text-white transition">Archived</button>
-                            <button onclick="filterRPG('all')" id="btn-all" class="px-3 py-1 text-xs font-medium rounded-md text-gray-500 hover:text-white transition">All</button>
-                        </div>
-                    </div>
-                    <div id="rpg-table-container" class="overflow-y-auto max-h-[350px]">
-                        <div class="text-center text-gray-600 py-8 text-sm">Loading campaigns...</div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- CONTROL VIEW -->
-            <div id="control-view" class="hidden fade-in space-y-6">
-                <div class="bg-card rounded-xl border border-gray-800 overflow-hidden max-w-3xl">
-                    <div class="px-6 py-4 border-b border-gray-800">
-                        <h3 class="text-base font-semibold text-white flex items-center gap-2">
-                            <svg class="w-5 h-5 text-accent" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
-                            Server Configuration
-                        </h3>
-                        <p class="text-xs text-gray-500 mt-1">Configure AI chat behavior per server</p>
-                    </div>
-                    <div class="p-6 space-y-5">
-                        <div>
-                            <label class="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1.5">Guild ID <span class="text-danger">*</span></label>
-                            <input type="text" id="conf-guild-id" placeholder="e.g. 123456789012345678" class="w-full bg-darkbg border border-gray-700 rounded-lg px-3 py-2.5 text-sm text-white placeholder-gray-600 focus:border-accent focus:ring-1 focus:ring-accent/30 outline-none transition">
-                        </div>
-                        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-                            <div>
-                                <label class="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1.5">Bot Status</label>
-                                <select id="conf-status" class="w-full bg-darkbg border border-gray-700 rounded-lg px-3 py-2.5 text-sm text-white focus:border-accent outline-none transition">
-                                    <option value="">No Change</option>
-                                    <option value="on">Online</option>
-                                    <option value="off">Offline</option>
-                                </select>
-                            </div>
-                            <div>
-                                <label class="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1.5">Group Chat</label>
-                                <select id="conf-group" class="w-full bg-darkbg border border-gray-700 rounded-lg px-3 py-2.5 text-sm text-white focus:border-accent outline-none transition">
-                                    <option value="">No Change</option>
-                                    <option value="allow">Allow</option>
-                                    <option value="block">Block</option>
-                                </select>
-                            </div>
-                            <div>
-                                <label class="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1.5">Chat Frequency</label>
-                                <select id="conf-freq" class="w-full bg-darkbg border border-gray-700 rounded-lg px-3 py-2.5 text-sm text-white focus:border-accent outline-none transition">
-                                    <option value="">No Change</option>
-                                    <option value="disabled">Disabled</option>
-                                    <option value="active">Active (30-90m)</option>
-                                    <option value="normal">Normal (2-5h)</option>
-                                    <option value="quiet">Quiet (6-12h)</option>
-                                    <option value="testing">Testing (1-2m)</option>
-                                </select>
-                            </div>
-                        </div>
-                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                            <div>
-                                <label class="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1.5">Chat Channel ID</label>
-                                <input type="text" id="conf-chat-id" placeholder="Channel ID" class="w-full bg-darkbg border border-gray-700 rounded-lg px-3 py-2.5 text-sm text-white placeholder-gray-600 focus:border-accent outline-none transition">
-                            </div>
-                            <div>
-                                <label class="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1.5">RPG Channel ID</label>
-                                <input type="text" id="conf-rpg-id" placeholder="Channel ID" class="w-full bg-darkbg border border-gray-700 rounded-lg px-3 py-2.5 text-sm text-white placeholder-gray-600 focus:border-accent outline-none transition">
-                            </div>
-                        </div>
-                        <div class="flex gap-3 pt-2">
-                            <button onclick="submitConfig()" class="flex-1 bg-accent hover:bg-accent/80 text-white font-semibold py-2.5 rounded-lg transition text-sm">Save Configuration</button>
-                            <button onclick="reloadChat()" class="bg-gray-700 hover:bg-gray-600 text-white font-medium py-2.5 px-5 rounded-lg transition text-sm border border-gray-600">Reload Chat</button>
-                        </div>
-                        <div id="conf-msg" class="text-xs text-center min-h-[1.25rem]"></div>
-                    </div>
-                </div>
-            </div>
+        <div class="grid g-2">
+          <div class="card"><h2>What members use</h2><p class="sub">Exchanges per feature</p><div id="features"></div></div>
+          <div class="card"><h2>Where members talk to AnTiMa</h2><p class="sub">Exchanges per server and per channel</p><div id="places"></div></div>
         </div>
-    </main>
-
-    <!-- Modal -->
-    <div id="modal-overlay" class="fixed inset-0 bg-black/80 hidden z-50 flex justify-center items-center backdrop-blur-sm p-6" onclick="closeModal(event)">
-        <div class="bg-card w-full max-w-5xl rounded-xl border border-gray-800 flex flex-col max-h-[85vh]" onclick="event.stopPropagation()">
-            <div class="px-6 py-4 border-b border-gray-800 flex justify-between items-center">
-                <h2 id="modal-title" class="text-lg font-semibold text-white">Details</h2>
-                <button onclick="closeModal()" class="text-gray-500 hover:text-white transition p-1 rounded-lg hover:bg-gray-700">
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
-                </button>
-            </div>
-            <div id="modal-content" class="p-6 overflow-y-auto flex-1"></div>
+        <div class="card">
+          <h2>When members talk to AnTiMa</h2>
+          <p class="sub">Messages and actions by weekday and hour, in your time zone (<span id="tzname"></span>)</p>
+          <div id="heatmap"></div>
         </div>
+        <div class="grid g-3">
+          <div class="card"><h2>Most active members</h2><p class="sub">By exchanges in this period</p><div id="top-members"></div></div>
+          <div class="card"><h2>Commands</h2><p class="sub">Slash commands and context-menu actions</p><div id="commands"></div></div>
+          <div class="card"><h2>Members and languages</h2><p class="sub">How members reach AnTiMa, and their Discord language</p><div id="origins"></div></div>
+        </div>
+        <div class="grid g-2">
+          <div class="card"><h2>Live activity</h2><p class="sub">Latest exchanges, updated every few seconds</p><div id="feed"></div></div>
+          <div class="card"><h2>Messages AnTiMa posted</h2><p class="sub">All messages, including ones not sent to a member</p><div id="botmsgs"></div></div>
+        </div>
+      </section>
+
+      <!-- MEMBERS -->
+      <section class="view" id="view-members">
+        <div class="filters">
+          <input type="search" id="m-search" placeholder="Search name or ID" style="min-width:240px">
+          <select id="m-sort">
+            <option value="last_seen">Last seen</option><option value="first_seen">First met</option>
+            <option value="exchanges">Most exchanges</option><option value="messages">Most messages</option><option value="replies">Most replies</option>
+          </select>
+          <select id="m-source"><option value="">Anywhere</option><option value="server">First met in a server</option><option value="dm">First met in DMs</option><option value="web">Web chat</option></select>
+          <span class="muted small" id="m-count"></span>
+        </div>
+        <div class="card scroll"><div id="members-table"></div></div>
+        <div class="filters" id="m-pages"></div>
+      </section>
+
+      <!-- SERVERS -->
+      <section class="view" id="view-servers">
+        <div class="note">Server facts refresh every 5 minutes while the bot runs. "Reach" is the share of human members who talked to AnTiMa in the selected period.</div>
+        <div class="grid g-3" id="servers"></div>
+      </section>
+
+      <!-- AI -->
+      <section class="view" id="view-ai">
+        <div class="grid g-tiles" id="ai-tiles"></div>
+        <div class="card"><h2>Tokens per day</h2><p class="sub">Input and output tokens sent to the AI provider</p><div class="chart" id="chart-ai"></div></div>
+        <div class="card scroll"><h2>Where tokens go</h2><p class="sub">Per call site in the bot's code, for this period</p><div id="ai-sites"></div></div>
+      </section>
+
+      <!-- RPG -->
+      <section class="view" id="view-rpg">
+        <div class="grid g-tiles" id="rpg-tiles"></div>
+        <div class="card">
+          <div style="display:flex;align-items:center;gap:12px;margin-bottom:10px">
+            <h2 style="flex:1">Campaigns</h2>
+            <div class="seg" id="rpg-filter"><button data-f="active" class="on">Active</button><button data-f="inactive">Archived</button><button data-f="all">All</button></div>
+          </div>
+          <div class="scroll" id="rpg-table"></div>
+        </div>
+      </section>
+
+      <!-- SYSTEM -->
+      <section class="view" id="view-system">
+        <div class="grid g-tiles" id="sys-tiles"></div>
+        <div class="grid g-2">
+          <div class="card"><h2>Bot details</h2><div id="sys-details"></div></div>
+          <div class="card"><h2>Log archives</h2><p class="sub">Pick a day to read its logs</p><div id="log-dates"></div></div>
+        </div>
+        <div class="card">
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
+            <h2 style="flex:1" id="log-title">Live logs</h2>
+            <button class="btn" id="log-live" onclick="showLiveLogs()" style="display:none">Back to live</button>
+            <button class="btn" onclick="downloadLogs()">Save</button>
+          </div>
+          <div class="term" id="term"><div class="faint">Waiting for logs…</div></div>
+        </div>
+      </section>
+
+      <!-- SETTINGS -->
+      <section class="view" id="view-settings">
+        <div class="card">
+          <h2>Server settings</h2>
+          <p class="sub">Change AI chat behavior for one server. Leave a field on "No change" to keep it.</p>
+          <div class="form">
+            <div><label for="conf-guild">Server</label><select id="conf-guild"></select></div>
+            <div class="row">
+              <div><label for="conf-status">Bot status</label><select id="conf-status"><option value="">No change</option><option value="on">Online</option><option value="off">Offline</option></select></div>
+              <div><label for="conf-group">Group chat</label><select id="conf-group"><option value="">No change</option><option value="allow">Allow</option><option value="block">Block</option></select></div>
+              <div><label for="conf-freq">Proactive chat</label><select id="conf-freq"><option value="">No change</option><option value="disabled">Disabled</option><option value="active">Active (30–90 min)</option><option value="normal">Normal (2–5 h)</option><option value="quiet">Quiet (6–12 h)</option><option value="testing">Testing (1–2 min)</option></select></div>
+            </div>
+            <div class="row">
+              <div><label for="conf-chat">AI chat channel ID</label><input type="text" id="conf-chat" placeholder="No change"></div>
+              <div><label for="conf-rpg">RPG channel ID</label><input type="text" id="conf-rpg" placeholder="No change"></div>
+            </div>
+            <div style="display:flex;gap:10px;align-items:center">
+              <button class="btn primary" onclick="submitConfig()">Save settings</button>
+              <button class="btn" onclick="reloadChat()">Reload AI chat</button>
+              <span id="conf-msg" class="small"></span>
+            </div>
+          </div>
+        </div>
+      </section>
     </div>
+  </main>
+</div>
 
-    <script>
-        // --- NAVIGATION ---
-        function switchTab(tab) {
-            document.getElementById('dashboard-view').classList.add('hidden');
-            document.getElementById('control-view').classList.add('hidden');
-            document.querySelectorAll('.nav-item').forEach(el => {
-                el.classList.remove('active');
-                el.classList.add('text-gray-400');
-            });
-            document.getElementById(`tab-${tab}`).classList.add('active');
-            document.getElementById(`tab-${tab}`).classList.remove('text-gray-400');
-            
-            if (tab === 'dashboard') {
-                document.getElementById('dashboard-view').classList.remove('hidden');
-                document.getElementById('page-title').innerText = 'Live Dashboard';
-            } else {
-                document.getElementById('control-view').classList.remove('hidden');
-                document.getElementById('page-title').innerText = 'Configuration';
-            }
-        }
+<div class="drawer-bg" id="drawer-bg" onclick="closeDrawer()"></div>
+<div class="drawer" id="drawer" role="dialog" aria-modal="true">
+  <div class="drawer-head"><h3 id="drawer-title"></h3><button class="btn" onclick="closeDrawer()">Close</button></div>
+  <div class="drawer-body" id="drawer-body"></div>
+</div>
 
-        // --- API ACTIONS ---
-        async function submitConfig() {
-            const payload = {
-                guild_id: document.getElementById('conf-guild-id').value,
-                channel_id: document.getElementById('conf-chat-id').value || null,
-                frequency: document.getElementById('conf-freq').value || null,
-                bot_status: document.getElementById('conf-status').value || null,
-                group_chat: document.getElementById('conf-group').value || null,
-                rpg_channel_id: document.getElementById('conf-rpg-id').value || null
-            };
-            await sendControlRequest('/api/control/config/update', payload, 'conf-msg');
-        }
-        async function reloadChat() {
-            await sendControlRequest('/api/control/reload_chat', {}, 'conf-msg');
-        }
-        async function sendControlRequest(url, payload, msgId) {
-            const el = document.getElementById(msgId);
-            el.innerHTML = '<span class="text-gray-500 animate-pulse">Processing...</span>';
-            try {
-                const res = await fetch(url, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload) });
-                const data = await res.json();
-                el.className = res.ok ? 'text-xs text-center min-h-[1.25rem] text-success' : 'text-xs text-center min-h-[1.25rem] text-danger';
-                el.innerText = res.ok ? data.status : (data.error || 'Failed');
-            } catch(e) { el.innerHTML = '<span class="text-danger">Connection error</span>'; }
-        }
+<script>
+// ---------- helpers ----------
+const $ = (s, el = document) => el.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = n => (n ?? 0).toLocaleString();
+const compact = n => { n = n || 0; return n >= 1e6 ? (n/1e6).toFixed(n >= 1e7 ? 0 : 1) + 'M' : n >= 1e4 ? (n/1e3).toFixed(0) + 'k' : n >= 1e3 ? (n/1e3).toFixed(1) + 'k' : String(n); };
+const tzOffset = (() => { const m = -new Date().getTimezoneOffset(), a = Math.abs(m); return (m >= 0 ? '+' : '-') + String(Math.floor(a/60)).padStart(2,'0') + ':' + String(a%60).padStart(2,'0'); })();
+const toDate = s => s ? new Date(s) : null;
+function ago(s) {
+  const d = toDate(s); if (!d) return '—';
+  const sec = (Date.now() - d) / 1000;
+  if (sec < 60) return 'just now';
+  if (sec < 3600) return Math.floor(sec/60) + ' min ago';
+  if (sec < 86400) return Math.floor(sec/3600) + ' h ago';
+  if (sec < 86400 * 30) return Math.floor(sec/86400) + ' d ago';
+  return d.toLocaleDateString();
+}
+const when = s => { const d = toDate(s); return d ? `<span title="${esc(d.toLocaleString())}">${ago(s)}</span>` : '—'; };
+const dateOnly = s => { const d = toDate(s); return d ? d.toLocaleDateString(undefined, {year:'numeric', month:'short', day:'numeric'}) : '—'; };
+const ms = v => v == null ? '—' : v < 1000 ? v + ' ms' : (v/1000).toFixed(1) + ' s';
+const SOURCE = {server: 'Server', dm: 'Direct message', web: 'Web chat'};
+const ICON = {
+  good: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="8" r="6.5"/><path d="M5 8.2l2 2 4-4.2"/></svg>',
+  bad: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="8" r="6.5"/><path d="M5.5 5.5l5 5M10.5 5.5l-5 5"/></svg>',
+  warn: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 2l6.5 11.5h-13z"/><path d="M8 6.5v3M8 11.6v.4"/></svg>',
+};
+async function api(url) { const r = await fetch(url); if (!r.ok) throw new Error(r.status); return r.json(); }
+function avatar(url, name) { return url ? `<img src="${esc(url)}" alt="" loading="lazy">` : `<span class="ph">${esc((name || '?')[0].toUpperCase())}</span>`; }
+function delta(v) { if (v == null) return '<span class="faint">no earlier data</span>'; const up = v >= 0; return `<span class="${up ? 'up' : 'down'}">${up ? '▲' : '▼'} ${Math.abs(v)}%</span> vs previous period`; }
 
-        // --- WEBSOCKET ---
-        const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const socket = new WebSocket(`${wsProtocol}//${window.location.host}/ws`);
-        socket.onopen = () => {
-            document.getElementById('ws-status').innerText = 'Online';
-            document.getElementById('ws-status').className = 'text-success font-medium text-xs';
-            document.getElementById('ws-dot').className = 'w-2 h-2 rounded-full bg-success animate-pulse';
-        };
-        socket.onmessage = (event) => {
-            const data = JSON.parse(event.data);
-            if (data.overview) {
-                document.getElementById('stat-guilds').innerText = data.overview.guilds.toLocaleString();
-                document.getElementById('stat-messages').innerText = data.overview.messages.toLocaleString();
-                document.getElementById('stat-users').innerText = data.overview.users.toLocaleString();
-                document.getElementById('stat-commands').innerText = data.overview.commands.toLocaleString();
-                // Update RPG table if on dashboard
-                if (data.overview.active_rpgs !== undefined) loadRPGTable();
-            }
-            if (data.activities) {
-                const feed = document.getElementById('activity-feed');
-                if (data.activities.length === 0) {
-                    feed.innerHTML = '<li class="text-center text-gray-600 py-8 text-sm">No recent activity</li>';
-                } else {
-                    feed.innerHTML = data.activities.map(a => `
-                        <li class="px-3 py-2 rounded-lg hover:bg-hover/50 transition flex items-center justify-between">
-                            <div class="flex flex-col min-w-0">
-                                <span class="text-sm font-medium text-white truncate">${a.user}</span>
-                                <span class="text-xs text-gray-500 truncate">${a.action} &middot; ${a.guild}</span>
-                            </div>
-                            <span class="text-[10px] text-gray-600 font-mono whitespace-nowrap ml-3">${a.timestamp}</span>
-                        </li>`).join('');
-                }
-            }
-            if (data.logs) {
-                const term = document.getElementById('terminal-logs');
-                term.innerHTML = data.logs.map(l => {
-                    return `<div class="terminal-line flex gap-2 py-0.5 px-1 rounded hover:bg-white/[0.02]">
-                        <span class="text-gray-600 select-none text-[11px] w-16 shrink-0">${l.time}</span>
-                        <span class="level-bg-${l.level} text-[10px] px-1.5 py-0.5 rounded font-bold w-14 text-center shrink-0 select-none">${l.level}</span>
-                        <span class="text-accent/70 text-[12px] font-medium shrink-0">[${l.logger}]</span>
-                        <span class="text-gray-300 text-[12px] break-all">${l.message}</span>
-                    </div>`;
-                }).join('');
-                term.scrollTop = term.scrollHeight;
-            }
-        };
+const state = { view: 'overview', days: 30, guild: '', members: {page: 1}, rpg: [], rpgFilter: 'active', servers: [], liveLogs: true };
 
-        // --- RPG TABLE ---
-        let currentRPGData = [], currentRPGFilter = 'active';
-        async function loadRPGTable() {
-            try {
-                const res = await fetch('/api/details/rpgs');
-                currentRPGData = await res.json();
-                renderRPGTable();
-            } catch(e) {}
-        }
-        function renderRPGTable() {
-            const container = document.getElementById('rpg-table-container');
-            let filtered = currentRPGData;
-            if (currentRPGFilter === 'active') filtered = currentRPGData.filter(r => r.is_active);
-            if (currentRPGFilter === 'inactive') filtered = currentRPGData.filter(r => !r.is_active);
-            if (filtered.length === 0) {
-                container.innerHTML = '<div class="text-center text-gray-600 py-12 text-sm">No campaigns found</div>';
-                return;
-            }
-            container.innerHTML = `<table class="w-full text-sm">
-                <thead class="bg-darkbg/50 text-gray-500 text-xs uppercase tracking-wider">
-                    <tr><th class="px-5 py-3 text-left font-semibold">Title</th><th class="px-5 py-3 text-left font-semibold">Host</th><th class="px-5 py-3 text-left font-semibold">Scenario</th><th class="px-5 py-3 text-left font-semibold">Status</th><th class="px-5 py-3 text-right font-semibold">Actions</th></tr>
-                </thead>
-                <tbody class="divide-y divide-gray-800/50">${filtered.map(r => `
-                    <tr class="hover:bg-hover/30 transition">
-                        <td class="px-5 py-3 font-medium text-white">${r.title}</td>
-                        <td class="px-5 py-3 text-gray-400">${r.host}</td>
-                        <td class="px-5 py-3 text-gray-400">${r.scenario}</td>
-                        <td class="px-5 py-3">${r.is_active ? '<span class="badge bg-success/15 text-success">Active</span>' : '<span class="badge bg-gray-700 text-gray-500">Archived</span>'}</td>
-                        <td class="px-5 py-3 text-right space-x-2">
-                            <a href="/rpg/inspect/${r.thread_id}" target="_blank" class="text-xs text-accent hover:text-accent/80 transition font-medium">Inspect</a>
-                            <button onclick="deleteRPG('${r.thread_id}')" class="text-xs text-danger hover:text-danger/80 transition font-medium">Delete</button>
-                        </td>
-                    </tr>`).join('')}
-                </tbody></table>`;
-        }
-        function filterRPG(filter) {
-            currentRPGFilter = filter;
-            document.querySelectorAll('[id^="btn-"]').forEach(b => { b.className = 'px-3 py-1 text-xs font-medium rounded-md text-gray-500 hover:text-white transition'; });
-            document.getElementById(`btn-${filter}`).className = 'px-3 py-1 text-xs font-medium rounded-md text-white bg-accent transition';
-            renderRPGTable();
-        }
-        async function deleteRPG(threadId) {
-            if (!confirm('Delete this campaign permanently?')) return;
-            try {
-                const res = await fetch(`/api/rpg/delete/${threadId}`, { method: 'POST' });
-                const json = await res.json();
-                if (json.error) alert('Error: ' + json.error);
-                else { currentRPGData = currentRPGData.filter(r => r.thread_id !== threadId); renderRPGTable(); }
-            } catch(e) { alert('Failed to delete.'); }
-        }
+// ---------- charts ----------
+const tip = (() => { const t = document.createElement('div'); t.className = 'tip'; document.body.appendChild(t); t.style.position = 'fixed'; return t; })();
+function showTip(html, x, y) { tip.innerHTML = html; tip.style.display = 'block'; const w = tip.offsetWidth; tip.style.left = Math.min(x + 14, innerWidth - w - 8) + 'px'; tip.style.top = (y + 14) + 'px'; }
+function hideTip() { tip.style.display = 'none'; }
+function niceMax(v) { if (v <= 4) return 4; const p = Math.pow(10, Math.floor(Math.log10(v))); const m = v / p; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p; }
+function dayLabel(d) { const [y, m, dd] = d.split('-').map(Number); return new Date(y, m - 1, dd).toLocaleDateString(undefined, {month: 'short', day: 'numeric'}); }
 
-        // --- MODAL & DETAILS ---
-        async function showDetails(type) {
-            const modal = document.getElementById('modal-overlay'), content = document.getElementById('modal-content'), title = document.getElementById('modal-title');
-            modal.classList.remove('hidden');
-            content.innerHTML = '<div class="flex justify-center p-16"><div class="animate-spin rounded-full h-8 w-8 border-2 border-accent border-t-transparent"></div></div>';
-            title.innerText = { users: 'User Directory', guilds: 'Server Statistics', rpgs: 'RPG Campaigns', commands: 'Command Registry' }[type] || 'Details';
-            try {
-                const res = await fetch(`/api/details/${type}`);
-                const data = await res.json();
-                renderGenericTable(type, data);
-            } catch(e) { content.innerHTML = '<div class="text-danger text-center py-8">Failed to load data.</div>'; }
-        }
-        function renderGenericTable(type, data) {
-            const content = document.getElementById('modal-content');
-            if (data.length === 0) { content.innerHTML = '<div class="text-center text-gray-600 py-12">No records found.</div>'; return; }
-            let headers = type === 'users' ? ['Name', 'ID', 'Messages'] : type === 'guilds' ? ['Server', 'ID', 'Messages'] : ['Command', 'Uses'];
-            let html = '<div class="overflow-hidden rounded-lg border border-gray-800"><table class="w-full text-sm"><thead class="bg-darkbg text-gray-500 text-xs uppercase tracking-wider"><tr>';
-            headers.forEach(h => html += `<th class="px-5 py-3 text-left font-semibold">${h}</th>`);
-            html += '</tr></thead><tbody class="divide-y divide-gray-800/50">';
-            data.forEach(r => {
-                html += '<tr class="hover:bg-hover/30 transition">';
-                Object.values(r).forEach(v => html += `<td class="px-5 py-3 text-gray-300 font-mono text-sm">${v}</td>`);
-                html += '</tr>';
-            });
-            html += '</tbody></table></div>';
-            content.innerHTML = html;
-        }
+// Line chart: one axis, hairline grid, 2px lines, crosshair tooltip, end labels.
+function lineChart(el, days, series, opts = {}) {
+  const W = el.clientWidth || 800, H = opts.height || 240, L = 44, R = 90, T = 10, B = 26;
+  const iw = W - L - R, ih = H - T - B, n = days.length;
+  const all = series.flatMap(s => s.values);
+  let lo = 0, max = niceMax(Math.max(1, ...all));
+  if (opts.fit) {  // e.g. member count: show the change, not the distance from zero
+    const mn = Math.min(...all), mx = Math.max(...all), pad = Math.max(2, Math.ceil((mx - mn) * 0.2));
+    lo = Math.max(0, mn - pad); max = mx + pad;
+  }
+  const x = i => L + (n <= 1 ? iw / 2 : i * iw / (n - 1)), y = v => T + ih - (v - lo) / (max - lo) * ih;
+  let svg = `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="${esc(opts.label || 'chart')}">`;
+  for (let k = 0; k <= 4; k++) { const v = lo + (max - lo) * k / 4, yy = y(v);
+    svg += `<line x1="${L}" x2="${L + iw}" y1="${yy}" y2="${yy}" stroke="${k ? 'var(--grid)' : 'var(--axis)'}" stroke-width="1"/>`;
+    svg += `<text x="${L - 8}" y="${yy + 4}" text-anchor="end" fill="var(--ink-2)" font-size="11" class="num">${compact(Math.round(v))}</text>`; }
+  const step = Math.max(1, Math.ceil(n / 8));
+  days.forEach((d, i) => { if ((i % step === 0 && n - 1 - i >= step * 0.75) || i === n - 1) svg += `<text x="${x(i)}" y="${H - 6}" text-anchor="middle" fill="var(--ink-2)" font-size="11">${esc(dayLabel(d))}</text>`; });
+  const ends = [];
+  series.forEach(s => {
+    const pts = s.values.map((v, i) => `${x(i)},${y(v)}`).join(' ');
+    svg += `<polyline points="${pts}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+    ends.push({ y: y(s.values[n - 1] || 0), s });
+  });
+  ends.sort((a, b) => a.y - b.y); for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i-1].y < 14) ends[i].y = ends[i-1].y + 14;
+  ends.forEach(e => svg += `<text x="${L + iw + 8}" y="${e.y + 4}" fill="var(--ink)" font-size="11">${esc(e.s.short || e.s.name)}</text>`);
+  svg += `<line id="xh" x1="0" x2="0" y1="${T}" y2="${T + ih}" stroke="var(--axis)" stroke-width="1" visibility="hidden"/>`;
+  series.forEach((s, si) => svg += `<circle data-dot="${si}" r="4.5" fill="${s.color}" stroke="var(--surface)" stroke-width="2" visibility="hidden"/>`);
+  svg += `<rect x="${L}" y="${T}" width="${iw}" height="${ih}" fill="transparent"/></svg>`;
+  el.innerHTML = (series.length > 1 ? `<div class="legend">${series.map(s => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join('')}</div>` : '') + svg;
+  const root = el.querySelector('svg'), hit = root.lastElementChild, xh = root.querySelector('#xh');
+  hit.addEventListener('mousemove', ev => {
+    const rect = root.getBoundingClientRect(), px = (ev.clientX - rect.left) * W / rect.width;
+    const i = Math.max(0, Math.min(n - 1, Math.round((px - L) / (iw / Math.max(1, n - 1)))));
+    xh.setAttribute('x1', x(i)); xh.setAttribute('x2', x(i)); xh.setAttribute('visibility', 'visible');
+    series.forEach((s, si) => { const c = root.querySelector(`[data-dot="${si}"]`); c.setAttribute('cx', x(i)); c.setAttribute('cy', y(s.values[i])); c.setAttribute('visibility', 'visible'); });
+    showTip(`<div class="t">${esc(dayLabel(days[i]))}</div>` + series.map(s => `<div><i style="background:${s.color}"></i>${esc(s.name)}: <b class="num">${fmt(s.values[i])}</b></div>`).join('') + (opts.extra ? opts.extra(i) : ''), ev.clientX, ev.clientY);
+  });
+  hit.addEventListener('mouseleave', () => { hideTip(); xh.setAttribute('visibility', 'hidden'); root.querySelectorAll('[data-dot]').forEach(c => c.setAttribute('visibility', 'hidden')); });
+}
 
-        // --- LOG ARCHIVES ---
-        async function showHistory() {
-            switchTab('dashboard'); // Reset active nav
-            document.querySelectorAll('.nav-item').forEach(el => { el.classList.remove('active'); el.classList.add('text-gray-400'); });
-            document.getElementById('tab-logs').classList.add('active');
-            document.getElementById('tab-logs').classList.remove('text-gray-400');
-            document.getElementById('page-title').innerText = 'Log Archives';
+// Stacked columns (same unit), 2px gaps, rounded top, hover tooltip.
+function columnChart(el, days, series, opts = {}) {
+  const W = el.clientWidth || 800, H = opts.height || 220, L = 44, R = 8, T = 10, B = 26;
+  const iw = W - L - R, ih = H - T - B, n = Math.max(1, days.length);
+  const totals = days.map((_, i) => series.reduce((a, s) => a + (s.values[i] || 0), 0));
+  const max = niceMax(Math.max(1, ...totals)), y = v => v / max * ih;
+  const slot = iw / n, bw = Math.max(2, Math.min(28, slot - 2));
+  let svg = `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="${esc(opts.label || 'chart')}">`;
+  for (let k = 0; k <= 4; k++) { const v = max * k / 4, yy = T + ih - y(v);
+    svg += `<line x1="${L}" x2="${L + iw}" y1="${yy}" y2="${yy}" stroke="${k ? 'var(--grid)' : 'var(--axis)'}" stroke-width="1"/>`;
+    svg += `<text x="${L - 8}" y="${yy + 4}" text-anchor="end" fill="var(--ink-2)" font-size="11" class="num">${compact(v)}</text>`; }
+  const step = Math.max(1, Math.ceil(n / 8));
+  days.forEach((d, i) => {
+    const cx = L + slot * i + slot / 2; let base = T + ih;
+    series.forEach((s, si) => {
+      const h = y(s.values[i] || 0); if (h <= 0) return;
+      const top = si === series.length - 1 || series.slice(si + 1).every(t => !(t.values[i] > 0));
+      const gap = si > 0 ? 2 : 0, hh = Math.max(1, h - gap), yy = base - h;
+      svg += top && hh > 5 ? `<path d="M${cx - bw/2},${base - gap} v${-(hh - 4)} q0,-4 4,-4 h${bw - 8} q4,0 4,4 v${hh - 4} z" fill="${s.color}"/>`
+                 : `<rect x="${cx - bw/2}" y="${yy}" width="${bw}" height="${hh}" fill="${s.color}"/>`;
+      base -= h;
+    });
+    if ((i % step === 0 && n - 1 - i >= step * 0.75) || i === n - 1) svg += `<text x="${cx}" y="${H - 6}" text-anchor="middle" fill="var(--ink-2)" font-size="11">${esc(dayLabel(d))}</text>`;
+    svg += `<rect data-i="${i}" x="${L + slot * i}" y="${T}" width="${slot}" height="${ih}" fill="transparent"/>`;
+  });
+  svg += '</svg>';
+  el.innerHTML = (series.length > 1 ? `<div class="legend">${series.map(s => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join('')}</div>` : '') + svg;
+  el.querySelectorAll('[data-i]').forEach(r => {
+    r.addEventListener('mousemove', ev => { const i = +r.dataset.i;
+      showTip(`<div class="t">${esc(dayLabel(days[i]))}</div>` + series.map(s => `<div><i style="background:${s.color}"></i>${esc(s.name)}: <b class="num">${fmt(s.values[i])}</b></div>`).join(''), ev.clientX, ev.clientY); });
+    r.addEventListener('mouseleave', hideTip);
+  });
+}
 
-            const modal = document.getElementById('modal-overlay'), content = document.getElementById('modal-content');
-            document.getElementById('modal-title').innerText = 'Log Archives';
-            modal.classList.remove('hidden');
-            content.innerHTML = '<div class="flex justify-center p-16"><div class="animate-spin rounded-full h-8 w-8 border-2 border-accent border-t-transparent"></div></div>';
-            try {
-                const res = await fetch('/api/history/dates');
-                const dates = await res.json();
-                if (dates.length === 0) { content.innerHTML = '<div class="text-center text-gray-600 py-12">No log archives found.</div>'; return; }
-                content.innerHTML = '<div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-3 fade-in">' + dates.map(d => `
-                    <div onclick="loadLogDate('${d.date}')" class="bg-darkbg hover:bg-hover p-4 rounded-xl cursor-pointer border border-gray-800 text-center transition hover:border-accent/40">
-                        <div class="text-lg font-semibold text-white">${d.date}</div>
-                        <div class="text-xs text-gray-500 mt-1">${d.count} entries</div>
-                    </div>`).join('') + '</div>';
-            } catch(e) { content.innerHTML = '<div class="text-danger text-center py-8">Failed to load archives.</div>'; }
-        }
-        async function loadLogDate(d) {
-            const content = document.getElementById('modal-content');
-            content.innerHTML = '<div class="flex justify-center p-16"><div class="animate-spin rounded-full h-8 w-8 border-2 border-accent border-t-transparent"></div></div>';
-            const res = await fetch(`/api/history/view/${d}`);
-            const logs = await res.json();
-            content.innerHTML = `
-                <div class="mb-4 flex items-center gap-3">
-                    <button onclick="showHistory()" class="text-sm text-gray-400 hover:text-white flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-darkbg hover:bg-hover transition border border-gray-800">
-                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path></svg>
-                        Back
-                    </button>
-                    <span class="text-accent font-mono text-sm font-medium">${d}</span>
-                </div>
-                <div class="bg-term p-4 rounded-xl h-[60vh] overflow-y-auto font-mono text-sm border border-gray-800 space-y-0.5">
-                    ${logs.map(l => `<div class="terminal-line flex gap-2 py-0.5 px-1 rounded hover:bg-white/[0.02]">
-                        <span class="text-gray-600 select-none text-[11px] w-16 shrink-0">${l.time}</span>
-                        <span class="level-bg-${l.level} text-[10px] px-1.5 py-0.5 rounded font-bold w-14 text-center shrink-0 select-none">${l.level}</span>
-                        <span class="text-gray-300 text-[12px] break-all">${l.message}</span>
-                    </div>`).join('')}
-                </div>`;
-        }
+function barList(rows, valueKey, labelFn, tipFn) {
+  if (!rows.length) return '<div class="empty">Nothing yet</div>';
+  const max = Math.max(1, ...rows.map(r => r[valueKey]));
+  return '<div class="bars">' + rows.map(r => `<div class="bar-row" title="${esc(tipFn ? tipFn(r) : '')}">
+      <span class="name">${labelFn(r)}</span>
+      <div class="bar-track"><div class="bar-fill" style="width:${r[valueKey] / max * 100}%"></div></div>
+      <span class="r num">${fmt(r[valueKey])}</span></div>`).join('') + '</div>';
+}
 
-        // --- UTILITY ---
-        function closeModal(e) {
-            if (e && e.target.id !== 'modal-overlay') return;
-            document.getElementById('modal-overlay').classList.add('hidden');
-        }
-        document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
-        function clearConsole() { document.getElementById('terminal-logs').innerHTML = '<div class="text-gray-600 text-sm">Buffer cleared.</div>'; }
-        function downloadLogs() { const blob = new Blob([document.getElementById('terminal-logs').innerText], { type: 'text/plain' }); const a = document.createElement('a'); a.href = window.URL.createObjectURL(blob); a.download = 'antima.log'; a.click(); }
-        async function restartBot() { if (!confirm('Restart the bot?')) return; await fetch('/api/action/restart', { method: 'POST' }); location.reload(); }
+// Heatmap: one hue, dark (near surface) = little, bright = a lot.
+const HEAT = ['#222222', '#0e3d7e', '#1757ac', '#2370cd', '#338ced', '#6aabf1'];
+function heatColor(v, max) { if (!v) return HEAT[0]; return HEAT[1 + Math.min(4, Math.floor(v / max * 4.999))]; }
+function heatmap(el, grid) {
+  const max = Math.max(1, ...grid.flat()), days = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+  let h = '<div class="heat"><span></span>' + Array.from({length: 24}, (_, i) => `<span class="hl">${i % 3 === 0 ? i : ''}</span>`).join('');
+  grid.forEach((row, d) => { h += `<span>${days[d]}</span>` + row.map((v, hr) => `<div class="c" data-t="${days[d]} ${String(hr).padStart(2,'0')}:00–${String(hr+1).padStart(2,'0')}:00: ${fmt(v)}" style="background:${heatColor(v, max)}"></div>`).join(''); });
+  h += '</div><div class="scale">Less ' + HEAT.map(c => `<span class="sw" style="background:${c}"></span>`).join('') + ` More <span class="faint" style="margin-left:8px">busiest hour: ${fmt(max)}</span></div>`;
+  el.innerHTML = h;
+  el.querySelectorAll('.c').forEach(c => { c.addEventListener('mousemove', ev => showTip(esc(c.dataset.t), ev.clientX, ev.clientY)); c.addEventListener('mouseleave', hideTip); });
+}
 
-        // Initial RPG load
-        loadRPGTable();
-    </script>
+// ---------- overview ----------
+function tile(label, value, foot) { return `<div class="card tile"><div class="label">${label}</div><div class="value num">${value}</div><div class="foot">${foot || ''}</div></div>`; }
+
+async function loadOverview() {
+  const q = `days=${state.days}&tz=${encodeURIComponent(tzOffset)}` + (state.guild ? `&guild_id=${state.guild}` : '');
+  let d; try { d = await api('/api/stats/overview?' + q); } catch (e) { $('#tiles').innerHTML = '<div class="card empty">Could not load statistics.</div>'; return; }
+  const h = d.headline, ret = d.retention;
+  $('#tiles').innerHTML = [
+    tile('Members who talked to AnTiMa', fmt(h.members), delta(h.change.members)),
+    tile('New members', fmt(h.new_members), 'Talked to AnTiMa for the first time'),
+    tile('Messages to AnTiMa', fmt(h.user_msgs), delta(h.change.user_msgs)),
+    tile('AnTiMa replies', fmt(h.bot_msgs), delta(h.change.bot_msgs)),
+    tile('Commands and buttons', fmt(h.actions), `${fmt(h.exchanges)} exchanges in total`),
+    tile('Answered', h.answer_rate == null ? '—' : h.answer_rate + '%', `${fmt(h.unanswered)} exchanges got no reply`),
+    tile('Median reply time', ms(h.median_reply_ms), 'From the member\'s message to AnTiMa\'s first reply'),
+    tile('Returning members', ret.members ? Math.round(ret.returning / ret.members * 100) + '%' : '—', `${fmt(ret.returning)} of ${fmt(ret.members)} came back on another day`),
+  ].join('');
+
+  const days = d.daily.map(r => r.day);
+  lineChart($('#chart-daily'), days, [
+    { name: 'Member → AnTiMa', short: 'Members', color: 'var(--series-1)', values: d.daily.map(r => r.user_msgs) },
+    { name: 'AnTiMa → member', short: 'AnTiMa', color: 'var(--series-2)', values: d.daily.map(r => r.bot_msgs) },
+  ], { label: 'Messages per day', extra: i => `<div class="faint" style="margin-top:4px">${fmt(d.daily[i].members)} members · ${fmt(d.daily[i].exchanges)} exchanges</div>` });
+
+  $('#features').innerHTML = barList(d.features, 'exchanges', r => esc(r.label), r => `${r.members} members, ${r.user_msgs} messages, ${r.bot_msgs} replies`);
+  $('#places').innerHTML = '<div class="small muted" style="margin-bottom:6px">Servers</div>' +
+      barList(d.servers, 'exchanges', r => esc(r.name || r.guild_id), r => `${r.members} members`) +
+      '<div class="small muted" style="margin:14px 0 6px">Channels</div>' +
+      barList(d.channels, 'exchanges', r => esc((r.name ? '#' + r.name : 'Unknown') ), r => `${r.guild || ''} · ${r.members} members`);
+  $('#tzname').textContent = 'UTC' + tzOffset;
+  heatmap($('#heatmap'), d.heatmap);
+
+  $('#top-members').innerHTML = d.top_members.length ? `<table><tr><th>Member</th><th class="r">Exchanges</th><th class="r">Messages</th><th>Last</th></tr>` +
+      d.top_members.map(m => `<tr class="click" onclick="openMember('${esc(m.user_id)}')"><td>${esc(m.name || m.user_id)}</td><td class="r">${fmt(m.exchanges)}</td><td class="r">${fmt(m.user_msgs)}</td><td class="small muted">${when(m.last)}</td></tr>`).join('') + '</table>' : '<div class="empty">Nothing yet</div>';
+  $('#commands').innerHTML = d.commands.length ? `<table><tr><th>Command</th><th class="r">Uses</th><th class="r">Members</th></tr>` +
+      d.commands.map(c => `<tr><td><code>/${esc(c.command)}</code></td><td class="r">${fmt(c.uses)}</td><td class="r">${fmt(c.members)}</td></tr>`).join('') + '</table>' : '<div class="empty">No commands used yet</div>';
+  const src = d.sources.map(s => ({...s, label: SOURCE[s.source] || s.source}));
+  $('#origins').innerHTML = '<div class="small muted" style="margin-bottom:6px">Where exchanges happen</div>' + barList(src, 'members', r => esc(r.label), r => `${r.exchanges} exchanges`) +
+      '<div class="small muted" style="margin:14px 0 6px">Discord language (seen on commands and buttons)</div>' + barList(d.languages.slice(0, 6), 'members', r => esc(r.locale));
+  const b = d.bot_messages;
+  $('#botmsgs').innerHTML = `<div class="facts">
+      <div><span>All messages AnTiMa posted</span><b class="num">${fmt(b.sent)}</b></div>
+      <div><span>Sent to members in a conversation</span><b class="num">${fmt(b.to_members)}</b></div>
+      <div><span>Other (welcomes, logs, reports)</span><b class="num">${fmt(b.other)}</b></div></div>
+      <p class="small faint" style="margin:12px 0 0">Private (ephemeral) command replies are not visible to the bot as messages; each command counts one reply.</p>`;
+}
+
+function renderFeed(rows) {
+  $('#feed').innerHTML = rows.length ? '<table>' + rows.map(a => `<tr class="click" onclick="openMember('${esc(a.user_id)}')">
+      <td><b>${esc(a.user || 'Unknown')}</b><div class="small muted">${esc(a.feature)}${a.command ? ' · /' + esc(a.command) : ''} · ${esc(a.guild)}${a.channel && a.guild !== 'Web' ? ' #' + esc(a.channel) : ''}</div></td>
+      <td class="r small muted">${fmt(a.user_msgs)} in · ${fmt(a.bot_msgs)} out</td><td class="r small faint">${when(a.ts)}</td></tr>`).join('') + '</table>'
+    : '<div class="empty">No conversations yet</div>';
+}
+
+// ---------- members ----------
+let searchTimer;
+async function loadMembers() {
+  const m = state.members;
+  const q = new URLSearchParams({ search: $('#m-search').value, sort: $('#m-sort').value, page: m.page, per_page: 25 });
+  if ($('#m-source').value) q.set('source', $('#m-source').value);
+  if (state.guild) q.set('guild_id', state.guild);
+  let d; try { d = await api('/api/stats/members?' + q); } catch (e) { $('#members-table').innerHTML = '<div class="empty">Could not load members.</div>'; return; }
+  $('#m-count').textContent = `${fmt(d.total)} members`;
+  $('#members-table').innerHTML = d.members.length ? `<table><tr><th>Member</th><th>First met</th><th>Last seen</th><th>Servers</th><th class="r">Exchanges</th><th class="r">Messages</th><th class="r">Replies</th><th>Uses most</th><th>Language</th></tr>` +
+    d.members.map(u => {
+      const fs = u.first_source || {};
+      const first = fs.source === 'web' ? 'Web chat' : fs.source === 'dm' ? 'Direct message' : `${esc(fs.guild_name || '?')}${fs.channel_name ? ' · #' + esc(fs.channel_name) : ''}`;
+      return `<tr class="click" onclick="openMember('${esc(u.user_id)}')">
+        <td><div class="who">${avatar(u.avatar_url, u.display_name)}<div style="min-width:0"><b>${esc(u.display_name || u.name)}</b><span class="small muted">${esc(u.is_web ? 'web user' : '@' + (u.name || ''))}</span></div></div></td>
+        <td class="small">${first}<div class="faint">${dateOnly(u.first_seen)}</div></td>
+        <td class="small">${when(u.last_seen)}</td>
+        <td class="small">${u.servers.slice(0, 2).map(s => esc(s.name)).join(', ') || '—'}${u.servers.length > 2 ? ` +${u.servers.length - 2}` : ''}</td>
+        <td class="r">${fmt(u.exchanges)}</td><td class="r">${fmt(u.user_msgs)}</td><td class="r">${fmt(u.bot_msgs)}</td>
+        <td class="small">${esc(u.top_feature || '—')}</td><td class="small">${esc(u.locale || '—')}</td></tr>`;
+    }).join('') + '</table>' : '<div class="empty">No members match.</div>';
+  const pages = Math.max(1, Math.ceil(d.total / d.per_page));
+  $('#m-pages').innerHTML = pages > 1 ? `<button class="btn" ${m.page <= 1 ? 'disabled' : ''} onclick="state.members.page--;loadMembers()">Previous</button>
+      <span class="muted small">Page ${m.page} of ${pages}</span>
+      <button class="btn" ${m.page >= pages ? 'disabled' : ''} onclick="state.members.page++;loadMembers()">Next</button>` : '';
+}
+
+async function openMember(id) {
+  if (!id) return;
+  openDrawer('Member', '<div class="empty">Loading…</div>');
+  let u; try { u = await api(`/api/stats/members/${encodeURIComponent(id)}?tz=${encodeURIComponent(tzOffset)}`); } catch (e) { $('#drawer-body').innerHTML = '<div class="empty">Could not load this member.</div>'; return; }
+  $('#drawer-title').innerHTML = `<div class="who">${avatar(u.avatar_url, u.display_name)}<div><b>${esc(u.display_name || u.name)}</b><span class="small muted">${esc(u.is_web ? 'Web chat user' : '@' + u.name + ' · ' + u.user_id)}</span></div></div>`;
+  const fs = u.first_source || {}, ls = u.last_source || {};
+  const place = s => s.source === 'web' ? 'Web chat' : s.source === 'dm' ? 'Direct message' : `${esc(s.guild_name || '?')}${s.channel_name ? ' · #' + esc(s.channel_name) : ''}`;
+  $('#drawer-body').innerHTML = `
+    <div class="facts">
+      <div><span>First met AnTiMa</span><b>${dateOnly(u.first_seen)}</b><div class="small muted">${place(fs)} · ${esc((fs.feature && ({chat:'AI chat',chat_group:'Group chat',proactive:'AnTiMa started a chat',rpg:'RPG',rpg_setup:'RPG setup',command:'Command',button:'Button',web_chat:'Web chat'})[fs.feature]) || fs.feature || '')}</div></div>
+      <div><span>Last seen</span><b>${when(u.last_seen)}</b><div class="small muted">${place(ls)}</div></div>
+      <div><span>Discord account created</span><b>${dateOnly(u.account_created)}</b></div>
+      <div><span>Discord language</span><b>${esc(u.locale || 'Not seen yet')}</b></div>
+      <div><span>Exchanges</span><b class="num">${fmt(u.exchanges)}</b></div>
+      <div><span>Messages to AnTiMa</span><b class="num">${fmt(u.user_msgs)}</b></div>
+      <div><span>AnTiMa replies</span><b class="num">${fmt(u.bot_msgs)}</b></div>
+      <div><span>Commands and buttons</span><b class="num">${fmt(u.actions)}</b></div>
+    </div>
+    <div class="card"><h2>Activity, last 30 days</h2><p class="sub">Messages and actions per day</p><div class="chart" id="m-daily"></div></div>
+    <div class="grid g-2">
+      <div class="card"><h2>Features used</h2>${barList(Object.entries(u.features).map(([k, v]) => ({k, v})), 'v', r => esc(r.k))}</div>
+      <div class="card"><h2>Servers</h2>${u.servers.length ? '<table><tr><th>Server</th><th>Joined server</th><th class="r">Exchanges</th></tr>' + u.servers.map(s => `<tr><td>${esc(s.name)}</td><td class="small">${dateOnly(s.joined_at)}</td><td class="r">${fmt(s.exchanges)}</td></tr>`).join('') + '</table>' : '<div class="empty">Web chat only</div>'}
+        <div class="small muted" style="margin:14px 0 6px">Channels</div>${barList(u.channels.map(c => ({...c})), 'exchanges', r => esc((r.name || '?') + (r.guild ? ' · ' + r.guild : '')))}</div>
+    </div>
+    <div class="card scroll"><h2>Recent exchanges</h2><p class="sub">Latest 50</p>
+      ${u.recent.length ? '<table><tr><th>When</th><th>What</th><th>Where</th><th class="r">In</th><th class="r">Out</th><th class="r">Reply time</th></tr>' + u.recent.map(e => `<tr>
+        <td class="small">${when(e.ts)}</td><td class="small">${esc(e.feature)}${e.command ? ' <code>/' + esc(e.command) + '</code>' : ''}</td>
+        <td class="small">${e.source === 'web' ? 'Web chat' : esc((e.guild || 'DM') + (e.channel ? ' · #' + e.channel : ''))}</td>
+        <td class="r">${fmt(e.user_msgs + e.actions)}</td><td class="r">${fmt(e.bot_msgs)}</td><td class="r small">${ms(e.reply_ms)}</td></tr>`).join('') + '</table>' : '<div class="empty">None</div>'}</div>`;
+  columnChart($('#m-daily'), u.daily.map(r => r.day), [{ name: 'Messages and actions', color: 'var(--series-1)', values: u.daily.map(r => r.n) }], { height: 160 });
+}
+
+// ---------- servers ----------
+async function loadServers() {
+  try { state.servers = await api(`/api/stats/servers?days=${state.days}`); } catch (e) { $('#servers').innerHTML = '<div class="card empty">Could not load servers.</div>'; return; }
+  fillServerSelects();
+  $('#servers').innerHTML = state.servers.length ? state.servers.map(s => `
+    <div class="card click" onclick="openServer('${esc(s.guild_id)}')">
+      <div class="srv-head">${s.icon_url ? `<img src="${esc(s.icon_url)}" alt="">` : `<span class="ph">${esc((s.name || '?')[0])}</span>`}
+        <div style="min-width:0;flex:1"><b>${esc(s.name)}</b><div class="small muted">${s.left ? 'AnTiMa left this server' : 'Updated ' + ago(s.updated_at)}</div></div>
+        ${s.bot_disabled ? '<span class="status bad">' + ICON.bad + 'AI off</span>' : ''}</div>
+      <div class="facts">
+        <div><span>Members</span><b class="num">${fmt(s.member_count)}</b><div class="small muted">${s.humans != null ? fmt(s.humans) + ' people · ' + fmt(s.bots) + ' bots' : ''}</div></div>
+        <div><span>Joined / left (${state.days} d)</span><b class="num">+${fmt(s.joins)} / −${fmt(s.leaves)}</b></div>
+        <div><span>Talked to AnTiMa</span><b class="num">${fmt(s.members_talked)}</b><div class="small muted">${s.reach != null ? s.reach + '% reach' : ''}</div></div>
+        <div><span>Exchanges</span><b class="num">${fmt(s.exchanges)}</b><div class="small muted">Last ${ago(s.last_exchange)}</div></div>
+      </div></div>`).join('') : '<div class="card empty">No server data yet. Start the bot and wait up to 5 minutes.</div>';
+}
+
+async function openServer(id) {
+  openDrawer('Server', '<div class="empty">Loading…</div>');
+  let d; try { d = await api(`/api/stats/servers/${encodeURIComponent(id)}?days=${state.days}&tz=${encodeURIComponent(tzOffset)}`); } catch (e) { $('#drawer-body').innerHTML = '<div class="empty">Could not load this server.</div>'; return; }
+  const s = d.server, a = d.activity, h = a.headline;
+  $('#drawer-title').textContent = s.name;
+  $('#drawer-body').innerHTML = `
+    <div class="facts">
+      <div><span>Members</span><b class="num">${fmt(s.member_count)}</b><div class="small muted">${s.humans != null ? fmt(s.humans) + ' people · ' + fmt(s.bots) + ' bots' : ''}</div></div>
+      <div><span>Created</span><b>${dateOnly(s.created_at)}</b></div>
+      <div><span>AnTiMa joined</span><b>${dateOnly(s.bot_joined_at)}</b></div>
+      <div><span>Owner</span><b>${esc(s.owner_name || '—')}</b></div>
+      <div><span>Channels</span><b class="num">${fmt(s.text_channels)} text · ${fmt(s.voice_channels)} voice</b><div class="small muted">${fmt(s.categories)} categories · ${fmt(s.active_threads)} active threads</div></div>
+      <div><span>Roles · emojis</span><b class="num">${fmt(s.roles)} · ${fmt(s.emojis)}</b></div>
+      <div><span>Boosts</span><b class="num">${fmt(s.boosts)}</b><div class="small muted">Level ${s.boost_tier ?? 0}</div></div>
+      <div><span>Server language</span><b>${esc(s.locale || '—')}</b></div>
+      <div><span>Verification</span><b>${esc(s.verification_level || '—')}</b></div>
+      <div><span>AI chat channel</span><b>${s.ai_chat_channel ? '<code>' + esc(s.ai_chat_channel) + '</code>' : 'Not set'}</b></div>
+      <div><span>RPG channel</span><b>${s.rpg_channel ? '<code>' + esc(s.rpg_channel) + '</code>' : 'Not set'}</b></div>
+      <div><span>Server ID</span><b><code>${esc(s.guild_id)}</code></b></div>
+    </div>
+    <div class="grid g-tiles">
+      ${tile('Talked to AnTiMa', fmt(h.members), s.reach != null ? s.reach + '% of people here' : '')}
+      ${tile('Messages to AnTiMa', fmt(h.user_msgs), delta(h.change.user_msgs))}
+      ${tile('AnTiMa replies', fmt(h.bot_msgs), '')}
+      ${tile('Joined / left', `+${fmt(s.joins)} / −${fmt(s.leaves)}`, `In the last ${state.days} days`)}
+    </div>
+    <div class="card"><h2>Member count</h2><p class="sub">Recorded once a day while the bot runs</p><div class="chart" id="s-growth"></div></div>
+    <div class="card"><h2>Messages with AnTiMa per day</h2><div class="chart" id="s-daily"></div></div>
+    <div class="grid g-2">
+      <div class="card"><h2>What members use</h2>${barList(a.features, 'exchanges', r => esc(r.label))}</div>
+      <div class="card"><h2>Channels</h2>${barList(a.channels, 'exchanges', r => '#' + esc(r.name || '?'))}</div>
+    </div>
+    <div class="card"><h2>Most active members</h2>${a.top_members.length ? '<table><tr><th>Member</th><th class="r">Exchanges</th><th class="r">Messages</th><th>Last</th></tr>' + a.top_members.map(m => `<tr class="click" onclick="openMember('${esc(m.user_id)}')"><td>${esc(m.name)}</td><td class="r">${fmt(m.exchanges)}</td><td class="r">${fmt(m.user_msgs)}</td><td class="small muted">${when(m.last)}</td></tr>`).join('') + '</table>' : '<div class="empty">Nothing yet</div>'}</div>`;
+  if (d.growth.length) lineChart($('#s-growth'), d.growth.map(g => g.day), [{ name: 'Members', color: 'var(--series-1)', values: d.growth.map(g => g.members || 0) }], { height: 180, fit: true, extra: i => `<div class="faint">+${d.growth[i].joins} joined · −${d.growth[i].leaves} left</div>` });
+  else $('#s-growth').innerHTML = '<div class="empty">No history yet</div>';
+  lineChart($('#s-daily'), a.daily.map(r => r.day), [
+    { name: 'Member → AnTiMa', short: 'Members', color: 'var(--series-1)', values: a.daily.map(r => r.user_msgs) },
+    { name: 'AnTiMa → member', short: 'AnTiMa', color: 'var(--series-2)', values: a.daily.map(r => r.bot_msgs) }], { height: 200 });
+}
+
+function fillServerSelects() {
+  const opts = state.servers.filter(s => !s.left).map(s => `<option value="${esc(s.guild_id)}">${esc(s.name)}</option>`).join('');
+  const gf = $('#guild-filter'), cur = gf.value;
+  gf.innerHTML = '<option value="">All servers</option>' + opts; gf.value = cur;
+  const cg = $('#conf-guild'), cc = cg.value;
+  cg.innerHTML = opts || '<option value="">No servers yet</option>'; if (cc) cg.value = cc;
+}
+
+// ---------- AI ----------
+async function loadAI() {
+  let d; try { d = await api(`/api/stats/ai?days=${state.days}`); } catch (e) { $('#ai-tiles').innerHTML = '<div class="card empty">Could not load AI usage.</div>'; return; }
+  const t = d.total;
+  $('#ai-tiles').innerHTML = [
+    tile('AI calls', fmt(t.calls), `Last ${state.days} days`),
+    tile('Input tokens', compact(t.prompt), fmt(t.prompt)),
+    tile('Output tokens', compact(t.completion), fmt(t.completion)),
+    tile('Cache hits', d.cache_rate == null ? '—' : d.cache_rate + '%', 'Share of input tokens served from the provider cache'),
+  ].join('');
+  if (d.daily.length) columnChart($('#chart-ai'), d.daily.map(r => r.day), [
+    { name: 'Input tokens', color: 'var(--series-1)', values: d.daily.map(r => r.prompt) },
+    { name: 'Output tokens', color: 'var(--series-2)', values: d.daily.map(r => r.completion) }]);
+  else $('#chart-ai').innerHTML = '<div class="empty">No AI usage recorded yet. The bot saves it every minute.</div>';
+  $('#ai-sites').innerHTML = d.sites.length ? '<table><tr><th>Call site</th><th class="r">Calls</th><th class="r">Input</th><th class="r">Output</th><th class="r">Cache hits</th><th class="r">Avg input / call</th></tr>' +
+    d.sites.map(s => `<tr><td><code>${esc(s.site)}</code></td><td class="r">${fmt(s.calls)}</td><td class="r">${fmt(s.prompt)}</td><td class="r">${fmt(s.completion)}</td>
+      <td class="r">${s.prompt && s.cache_hit ? Math.round(s.cache_hit / s.prompt * 100) + '%' : '—'}</td><td class="r">${s.calls ? fmt(Math.round(s.prompt / s.calls)) : '—'}</td></tr>`).join('') + '</table>' : '<div class="empty">Nothing yet</div>';
+}
+
+// ---------- RPG ----------
+async function loadRPG() {
+  try { state.rpg = await api('/api/details/rpgs'); } catch (e) { state.rpg = []; }
+  renderRPG();
+}
+function renderRPG() {
+  const all = state.rpg, f = state.rpgFilter;
+  const rows = f === 'active' ? all.filter(r => r.is_active) : f === 'inactive' ? all.filter(r => !r.is_active) : all;
+  $('#rpg-table').innerHTML = rows.length ? `<table><tr><th>Title</th><th>Player</th><th>Scenario</th><th class="r">Turns</th><th>Started</th><th>Last active</th><th>Status</th><th></th></tr>` +
+    rows.map(r => `<tr><td><b>${esc(r.title)}</b></td><td>${esc(r.host)}</td><td class="muted">${esc(r.scenario)}</td><td class="r">${fmt(r.turns)}</td>
+      <td class="small">${esc(r.created || '—')}</td><td class="small">${esc(r.last_active)}</td>
+      <td>${r.in_setup ? '<span class="tag">Setting up</span>' : r.is_active ? '<span class="status good">' + ICON.good + 'Active</span>' : '<span class="tag">Archived</span>'}</td>
+      <td class="r" style="white-space:nowrap"><a href="/rpg/inspect/${esc(r.thread_id)}" target="_blank" rel="noopener">Inspect</a> &nbsp;<button class="btn danger" style="padding:2px 8px" onclick="deleteRPG('${esc(r.thread_id)}')">Delete</button></td></tr>`).join('') + '</table>'
+    : '<div class="empty">No campaigns</div>';
+}
+async function deleteRPG(id) {
+  if (!confirm('Delete this campaign? The bot removes its thread and saved state, and this cannot be undone.')) return;
+  const r = await fetch(`/api/rpg/delete/${id}`, { method: 'POST' }); const j = await r.json();
+  if (j.error) alert('Error: ' + j.error); else { state.rpg = state.rpg.filter(x => x.thread_id !== id); renderRPG(); }
+}
+
+// ---------- system ----------
+let lastHealth = null;
+function renderHealth(h) {
+  lastHealth = h;
+  const up = h.online_since ? ago(h.online_since).replace(' ago', '') : '—';
+  $('#botstatus').innerHTML = h.online
+    ? `<span class="status good">${ICON.good}Bot online</span><div class="muted" style="margin-top:4px">${h.latency_ms ?? '—'} ms · up ${esc(up)}</div>`
+    : `<span class="status bad">${ICON.bad}Bot offline</span><div class="muted" style="margin-top:4px">Last heartbeat ${h.updated_at ? ago(h.updated_at) : 'never'}</div>`;
+  if (state.view === 'system') {
+    $('#sys-tiles').innerHTML = [
+      tile('Status', h.online ? `<span class="status good" style="font-size:22px">${ICON.good}Online</span>` : `<span class="status bad" style="font-size:22px">${ICON.bad}Offline</span>`, h.online ? 'Up ' + esc(up) : ''),
+      tile('Gateway latency', h.latency_ms == null ? '—' : h.latency_ms + ' ms', ''),
+      tile('Errors, last 24 h', fmt(h.errors_24h), `${fmt(h.warnings_24h)} warnings`),
+      tile('Servers', fmt(h.guilds), ''),
+    ].join('');
+    $('#sys-details').innerHTML = `<div class="facts">
+      <div><span>Bot account</span><b>${esc(h.bot_name || '—')}</b></div>
+      <div><span>AI provider</span><b>${esc(h.ai.ai_provider || '—')}</b></div>
+      <div><span>Main model</span><b>${esc(h.ai.main_model || '—')}</b></div>
+      <div><span>Fast model</span><b>${esc(h.ai.fast_model || '—')}</b></div>
+      <div><span>Python</span><b>${esc(h.versions.python || '—')}</b></div>
+      <div><span>discord.py</span><b>${esc(h.versions.discord_py || '—')}</b></div></div>
+      <div class="small muted" style="margin:14px 0 6px">Loaded modules (${h.cogs.length})</div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px">${h.cogs.map(c => `<span class="tag">${esc(c)}</span>`).join('') || '<span class="faint">Unknown</span>'}</div>`;
+  }
+  if (state.view === 'rpg') {
+    $('#rpg-tiles').innerHTML = [tile('Active campaigns', fmt(h.rpg.active)), tile('Being set up', fmt(h.rpg.in_setup)),
+      tile('All campaigns', fmt(h.rpg.total)), tile('Turns played', fmt(h.rpg.turns), 'Across all campaigns')].join('');
+  }
+}
+function renderLogs(logs, live = true) {
+  const t = $('#term');
+  if (!logs.length) { t.innerHTML = '<div class="faint">No logs</div>'; return; }
+  const atBottom = t.scrollTop + t.clientHeight >= t.scrollHeight - 20;
+  t.innerHTML = logs.map(l => `<div><span class="faint">${esc(l.time)}</span><span class="lv lv-${esc(l.level)}">${esc(l.level)}</span>${l.logger ? `<span class="lg">[${esc(l.logger)}]</span>` : ''}<span class="m">${esc(l.message)}</span></div>`).join('');
+  if (!live || atBottom) t.scrollTop = live ? t.scrollHeight : 0;
+}
+async function loadLogDates() {
+  try { const d = await api('/api/history/dates');
+    $('#log-dates').innerHTML = d.length ? '<div style="display:flex;flex-wrap:wrap;gap:6px">' + d.slice(0, 30).map(x => `<button class="btn" onclick="loadLogDay('${esc(x.date)}')">${esc(x.date)} <span class="faint">${fmt(x.count)}</span></button>`).join('') + '</div>' : '<div class="empty">No archives</div>';
+  } catch (e) { $('#log-dates').innerHTML = '<div class="empty">Could not load archives.</div>'; }
+}
+async function loadLogDay(day) {
+  state.liveLogs = false; $('#log-title').textContent = 'Logs for ' + day; $('#log-live').style.display = '';
+  $('#term').innerHTML = '<div class="faint">Loading…</div>';
+  renderLogs(await api(`/api/history/view/${day}`), false);
+}
+function showLiveLogs() { state.liveLogs = true; $('#log-title').textContent = 'Live logs'; $('#log-live').style.display = 'none'; }
+function downloadLogs() { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([$('#term').innerText], {type: 'text/plain'})); a.download = 'antima.log'; a.click(); }
+async function restartBot() { if (!confirm('Restart the dashboard process?')) return; await fetch('/api/action/restart', { method: 'POST' }); setTimeout(() => location.reload(), 2500); }
+
+// ---------- settings ----------
+async function submitConfig() {
+  const payload = { guild_id: $('#conf-guild').value, channel_id: $('#conf-chat').value || null, frequency: $('#conf-freq').value || null,
+    bot_status: $('#conf-status').value || null, group_chat: $('#conf-group').value || null, rpg_channel_id: $('#conf-rpg').value || null };
+  if (!payload.guild_id) { setMsg('Pick a server first.', false); return; }
+  await control('/api/control/config/update', payload);
+}
+async function reloadChat() { await control('/api/control/reload_chat', {}); }
+function setMsg(t, ok) { const m = $('#conf-msg'); m.textContent = t; m.className = 'small ' + (ok ? 'up' : 'down'); }
+async function control(url, payload) {
+  setMsg('Saving…', true);
+  try { const r = await fetch(url, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload) }); const d = await r.json();
+    setMsg(r.ok ? d.status : (d.error || 'Failed'), r.ok); } catch (e) { setMsg('Connection error', false); }
+}
+
+// ---------- drawer ----------
+function openDrawer(title, body) { $('#drawer-title').textContent = title; $('#drawer-body').innerHTML = body; $('#drawer').classList.add('on'); $('#drawer-bg').classList.add('on'); }
+function closeDrawer() { $('#drawer').classList.remove('on'); $('#drawer-bg').classList.remove('on'); hideTip(); }
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
+
+// ---------- navigation ----------
+const TITLES = { overview: 'Overview', members: 'Members', servers: 'Servers', ai: 'AI usage', rpg: 'RPG campaigns', system: 'System & logs', settings: 'Settings' };
+function show(view) {
+  state.view = view;
+  closeDrawer();
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.view === view));
+  document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === 'view-' + view));
+  $('#title').textContent = TITLES[view];
+  $('#guild-filter').style.display = (view === 'overview' || view === 'members') ? '' : 'none';
+  $('#range').style.display = ['overview', 'servers', 'ai'].includes(view) ? '' : 'none';
+  history.replaceState(null, '', '#' + view);
+  refresh();
+}
+function refresh() {
+  ({ overview: loadOverview, members: loadMembers, servers: loadServers, ai: loadAI, rpg: loadRPG,
+     system: loadLogDates, settings: loadServers }[state.view] || (() => {}))();
+  if (lastHealth) renderHealth(lastHealth);
+}
+document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => show(b.dataset.view)));
+document.querySelectorAll('#range button').forEach(b => b.addEventListener('click', () => {
+  state.days = +b.dataset.days; document.querySelectorAll('#range button').forEach(x => x.classList.toggle('on', x === b)); refresh(); }));
+$('#guild-filter').addEventListener('change', e => { state.guild = e.target.value; state.members.page = 1; refresh(); });
+document.querySelectorAll('#rpg-filter button').forEach(b => b.addEventListener('click', () => {
+  state.rpgFilter = b.dataset.f; document.querySelectorAll('#rpg-filter button').forEach(x => x.classList.toggle('on', x === b)); renderRPG(); }));
+$('#m-search').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => { state.members.page = 1; loadMembers(); }, 250); });
+['#m-sort', '#m-source'].forEach(s => $(s).addEventListener('change', () => { state.members.page = 1; loadMembers(); }));
+let resizeTimer; addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (state.view === 'overview' || state.view === 'ai') refresh(); }, 250); });
+
+// ---------- live updates ----------
+function connect() {
+  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws`);
+  ws.onmessage = ev => { const d = JSON.parse(ev.data);
+    if (d.health) renderHealth(d.health);
+    if (d.activities) renderFeed(d.activities);
+    if (d.logs && state.liveLogs) renderLogs(d.logs); };
+  ws.onclose = () => { $('#botstatus').innerHTML = `<span class="status warn">${ICON.warn}Dashboard reconnecting…</span>`; setTimeout(connect, 3000); };
+}
+connect();
+setInterval(() => { if (state.view === 'overview' && !document.hidden) loadOverview(); }, 60000);
+
+loadServers().then(() => show(TITLES[location.hash.slice(1)] ? location.hash.slice(1) : 'overview'));
+addEventListener('hashchange', () => { const v = location.hash.slice(1); if (TITLES[v] && v !== state.view) show(v); });
+</script>
 </body>
 </html>

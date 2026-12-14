@@ -18,6 +18,7 @@ from .utils import (
 )
 from utils.db import ai_config_collection
 from utils.ai_client import get_client, MAIN_MODEL, FAST_MODEL, throttled_create
+from utils.interactions import tracker
 
 logger = logging.getLogger(__name__)
 MAX_HISTORY = 15
@@ -159,7 +160,15 @@ async def should_bot_respond_ai_check(cog, bot, summarizer_model_unused, message
         return False
 
 
-async def handle_single_user_response(cog, message, prompt, author):
+def _is_direct(message, bot_user) -> bool:
+    ref = getattr(message.reference, "resolved", None) if message.reference else None
+    return bot_user in message.mentions or getattr(ref, "author", None) == bot_user
+
+
+async def handle_single_user_response(cog, message, prompt, author, user_msgs=1):
+    """Answers one member. user_msgs: how many of their messages this answers (0 if already counted)."""
+    tracker.begin(message.channel, [(author, user_msgs)], "chat",
+                  "direct" if _is_direct(message, cog.bot.user) else "joined")
     try:
         async with message.channel.typing():
             guild_config = ai_config_collection.find_one({"_id": str(message.guild.id)}) or {}
@@ -253,10 +262,14 @@ async def process_message_batch(cog, channel_id):
 
     if len(unique_authors) == 1 and not any(msg.attachments for msg in batch):
         await handle_single_user_response(
-            cog, last_message, "\n".join([m.clean_content for m in batch]), unique_authors[0]
+            cog, last_message, "\n".join([m.clean_content for m in batch]), unique_authors[0], user_msgs=len(batch)
         )
         return
 
+    per_author = {}
+    for msg in batch:
+        per_author[msg.author.id] = (msg.author, per_author.get(msg.author.id, (msg.author, 0))[1] + 1)
+    tracker.begin(last_message.channel, list(per_author.values()), "chat_group", "group")
     try:
         async with last_message.channel.typing():
             raw_history = [

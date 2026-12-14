@@ -14,9 +14,10 @@ from utils.db import (
 from utils.ai_client import get_client, MAIN_MODEL, FAST_MODEL, throttled_create
 
 from .config import RPG_CLASSES
-from . import prompts, tools
+from . import prompts, tools, npcs
 from .utils import RPGLogger, StatusManager, sanitize_age, parse_narrative_response
 from .ui import RPGGameView, DynamicActionView
+from utils.interactions import tracker
 
 # ---------------------------------------------------------------------------
 # RPG Tool Schemas (OpenAI JSON format)
@@ -107,18 +108,32 @@ RPG_MAIN_TOOLS = [
         "type": "function",
         "function": {
             "name": "update_world_entity",
-            "description": "Updates or creates an NPC, location, quest, or event in the world state.",
+            "description": (
+                "Updates or creates an NPC, location, quest, or event in the world state. For an NPC you may pass "
+                "their real name, an alias or the description they are known by: an existing person is updated, not duplicated."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "thread_id": {"type": "string"},
                     "category": {"type": "string", "enum": ["npc", "location", "quest", "event"], "description": "The category of the entity."},
-                    "name": {"type": "string", "description": "The canonical name of the entity."},
+                    "name": {"type": "string", "description": "The entity's name. For an NPC, their real name if the story has revealed it (even only to the narrator), otherwise a short description."},
                     "details": {"type": "string", "description": "A description of the entity."},
-                    "status": {"type": "string", "description": "Current status (e.g. 'active', 'background', 'dead')."},
-                    "attributes": {"type": "object", "description": "Additional key-value attributes (e.g. race, gender, location, memory_add)."},
-                    "memory_add": {"type": "string", "description": "A first-person memory to add to this NPC's history."},
-                    "age": {"type": "string", "description": "The entity's age (for NPCs)."}
+                    "status": {"type": "string", "description": (
+                        "NPC: 'active' (in the current scene), 'companion' (travels with the player), "
+                        "'background' (not in the scene) or 'dead'. Quest: 'active', 'completed' or 'failed'. "
+                        "Location: 'active' only for where the scene now is, else 'background'.")},
+                    "attributes": {"type": "object", "description": "Additional key-value attributes (e.g. race, gender, role, location, appearance, personality)."},
+                    "memory_add": {"type": "string", "description": "NPC only: a one-sentence first-person memory of what just happened."},
+                    "age": {"type": "string", "description": "The entity's age (for NPCs)."},
+                    "previous_name": {"type": "string", "description": "NPC only: the name or description this person was recorded under before, when you now learn their real name. Renames them and keeps their history."},
+                    "aliases": {"type": "array", "items": {"type": "string"}, "description": "NPC only: other names or descriptions this same person has been called."},
+                    "name_known": {"type": "boolean", "description": "NPC only: true once the player character has learned this name in the story (it was said aloud, written, or the NPC introduced themself)."},
+                    "descriptor": {"type": "string", "description": "NPC only: how the player character would describe them while the name is unknown, e.g. 'the thin girl in the torn dress'."},
+                    "relationship_change": {"type": "integer", "description": "NPC only: how this scene changed their feelings toward the player character, -25 to 25 (e.g. saved their life +20, threatened them -15). Omit if unchanged."},
+                    "relationship_reason": {"type": "string", "description": "NPC only: why the relationship changed, one short sentence."},
+                    "goal": {"type": "string", "description": "NPC only: what they want right now."},
+                    "faction": {"type": "string", "description": "NPC only: the group they belong to, if any."}
                 },
                 "required": ["thread_id", "category", "name"]
             }
@@ -144,6 +159,22 @@ RPG_MAIN_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "merge_npcs",
+            "description": "Records that two NPC entries are the same person (e.g. 'The Captive Girl' and 'Lira'). Keeps one entry with both histories.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "thread_id": {"type": "string"},
+                    "keep_name": {"type": "string", "description": "The entry to keep: the person's real name if known."},
+                    "duplicate_name": {"type": "string", "description": "The other entry, which is removed."}
+                },
+                "required": ["thread_id", "keep_name", "duplicate_name"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "manage_story_log",
             "description": "Manages the ongoing story events or pending NPC actions/orders.",
             "parameters": {
@@ -162,9 +193,12 @@ RPG_MAIN_TOOLS = [
 
 import copy
 
+ENTITY_ARGS = {"category", "name", "details", "status", "attributes", "memory_add", "age", "previous_name",
+               "aliases", "name_known", "descriptor", "relationship_change", "relationship_reason", "goal", "faction"}
+
 RPG_SCRIBE_TOOLS = []
 for t in RPG_MAIN_TOOLS:
-    if t["function"]["name"] in ("update_world_entity", "manage_story_log"):
+    if t["function"]["name"] in ("update_world_entity", "manage_story_log", "merge_npcs"):
         t_copy = copy.deepcopy(t)
         params = t_copy["function"]["parameters"]
         if "thread_id" in params.get("properties", {}):
@@ -301,7 +335,7 @@ class RPGEngine:
             elif is_short:
                 pacing = "NEUTRAL. Keep the flow moving. React naturally to the brevity."
             else:
-                pacing = "SLOW / ATMOSPHERIC. Focus on nuance, subtext, and rich sensory depth. Let the moment breathe."
+                pacing = "SLOW / ATMOSPHERIC. Let the moment breathe: subtext, small reactions, a few well-chosen details."
 
             social_pressure = ""
             if is_passive and not is_reroll:
@@ -426,8 +460,9 @@ class RPGEngine:
                 )
 
                 active_list = session_data.get('active_npcs', [])
-                p_name = user.name if user else "Player"
-                self.bot.loop.create_task(self._run_scribe(channel.id, text_content, p_name, active_list))
+                p_name = self._character_name(session_db, user.name if user else "Player")
+                scene = f"[PLAYER ({p_name})]: {prompt}\n\n[NARRATOR]:\n{text_content}"
+                self.bot.loop.create_task(self._run_scribe(channel.id, scene, p_name, active_list))
 
                 await self.memory_manager.snapshot_world_state(channel.id, current_turn_id)
 
@@ -566,8 +601,7 @@ class RPGEngine:
                 if 'category' not in args: return "Error: Missing 'category' argument."
                 if 'name' not in args: return "Error: Missing 'name' argument."
                 if "age" in args: args["age"] = sanitize_age(args["age"])
-                allowed_keys = {"category", "name", "details", "status", "attributes", "memory_add", "age"}
-                clean_args = {k: v for k, v in args.items() if k in allowed_keys}
+                clean_args = {k: v for k, v in args.items() if k in ENTITY_ARGS}
                 result = await asyncio.to_thread(tools.update_world_entity, str(channel.id), **clean_args)
                 if "Updated" in result and "(Key:" in result:
                     result += " (NOTE: Use this canonical name in the narrative)."
@@ -586,6 +620,10 @@ class RPGEngine:
                 if not res:
                     return f"Memory Recall Failed: No records found regarding '{q}'."
                 return f"Memory Recall Results for '{q}':\n" + "\n".join([f"- {m}" for m in res])
+            if fn_name == "merge_npcs":
+                if not args.get("keep_name") or not args.get("duplicate_name"):
+                    return "Error: merge_npcs needs keep_name and duplicate_name."
+                return await asyncio.to_thread(tools.merge_npcs, str(channel.id), args["keep_name"], args["duplicate_name"])
             if fn_name == "update_journal": return await asyncio.to_thread(tools.update_journal, str(channel.id), **args)
             if fn_name == "update_environment": return await asyncio.to_thread(tools.update_environment, str(channel.id), **args)
             if fn_name == "manage_story_log":
@@ -631,12 +669,38 @@ class RPGEngine:
             msg_ids.append(msg.id)
         return msg_ids
 
+    @staticmethod
+    def _character_name(session_db, fallback):
+        """The player character's name (not the Discord username), so the Scribe never files them as an NPC."""
+        players = (session_db or {}).get("player_stats") or {}
+        p = players.get(str((session_db or {}).get("owner_id"))) or next(iter(players.values()), None) or {}
+        return p.get("name") or fallback
+
+    @staticmethod
+    def _scribe_roster(world_data):
+        """What the Scribe needs to recognise people it has already recorded."""
+        lines = []
+        for npc in (world_data.get("npcs") or {}).values():
+            if not isinstance(npc, dict):
+                continue
+            a = npc.get("attributes") or {}
+            bits = [f"status {npc.get('status', 'background')}",
+                    "name known to player" if a.get("name_known", True) else "name NOT yet known to player"]
+            if a.get("aliases"): bits.append("also called " + "; ".join(map(str, a["aliases"])))
+            if a.get("descriptor"): bits.append(f"described as '{a['descriptor']}'")
+            bits.append(f"relationship {a.get('relationship', 0)} ({npcs.relationship_label(a.get('relationship'))})")
+            lines.append(f"- {npc.get('name')}: " + ", ".join(bits) + (f". {npc.get('details', '')[:160]}" if npc.get("details") else ""))
+        locs = [l.get("name") for l in (world_data.get("locations") or {}).values() if isinstance(l, dict)]
+        quests = [f"{q.get('name')} ({q.get('status', 'active')})" for q in (world_data.get("quests") or {}).values() if isinstance(q, dict)]
+        return ("NPCs:\n" + ("\n".join(lines) or "None yet.") +
+                "\nLocations: " + (", ".join(locs) or "None yet.") +
+                "\nQuests: " + (", ".join(quests) or "None yet."))
+
     async def _run_scribe(self, thread_id, text, player_name, active_npcs=None):
         try:
             client = get_client()
             world_data = (await asyncio.to_thread(rpg_world_state_collection.find_one, {"thread_id": int(thread_id)})) or {}
-            existing = list(world_data.get("npcs", {}).keys()) + list(world_data.get("locations", {}).keys())
-            known_str = ", ".join(existing) if existing else "None."
+            known_str = self._scribe_roster(world_data)
             active_str = ", ".join(active_npcs) if active_npcs else "Unknown (Infer from text)"
 
             scribe_prompt = prompts.SCRIBE_ANALYSIS.format(
@@ -670,9 +734,11 @@ class RPGEngine:
                                 continue
                             if "age" in args:
                                 args["age"] = sanitize_age(args["age"])
-                            allowed_keys = {"category", "name", "details", "status", "attributes", "memory_add", "age"}
-                            clean_args = {k: v for k, v in args.items() if k in allowed_keys}
+                            clean_args = {k: v for k, v in args.items() if k in ENTITY_ARGS}
                             await asyncio.to_thread(tools.update_world_entity, str(thread_id), **clean_args)
+
+                        elif fn_name == "merge_npcs" and args.get("keep_name") and args.get("duplicate_name"):
+                            await asyncio.to_thread(tools.merge_npcs, str(thread_id), args["keep_name"], args["duplicate_name"])
 
                         elif fn_name == "manage_story_log":
                             args.pop('thread_id', None)
@@ -747,6 +813,7 @@ class RPGEngine:
             name=title, type=discord.ChannelType.private_thread, auto_archive_duration=10080
         )
         await thread.add_user(owner)
+        tracker.begin(thread, [(owner, 0)], "rpg", "start")
 
         player_stats_db = {str(owner.id): profile or RPG_CLASSES["Freelancer"]}
 

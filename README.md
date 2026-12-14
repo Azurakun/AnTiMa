@@ -90,7 +90,7 @@ A collection of tools to manage and enhance your server.
 
 A powerful web-based interface for managing the bot and viewing stats.
 
--   **Live Stats**: See live statistics for messages, commands, and server activity.
+-   **Command Center**: Statistics about conversations with AnTiMa only (never members talking to each other): who talked to it, where they first met it, which servers and channels they use, which features and commands, when they are active, reply times and unanswered messages. Also server facts (members, joins and leaves, channels, boosts), AI token usage per call site, bot health and live logs. Tracking starts when this version is deployed; older counts are not carried over.
 -   **RPG Management**: Create and manage RPG sessions, characters, and worlds.
 -   **Configuration**: Configure bot settings directly from the web.
 -   **Log Viewer**: View live bot logs for debugging.

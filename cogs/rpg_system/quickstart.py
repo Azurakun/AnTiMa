@@ -22,6 +22,7 @@ import discord
 
 from utils.ai_client import MAIN_MODEL, get_client, throttled_create
 from utils.db import ai_config_collection, rpg_sessions_collection
+from utils.interactions import tracker
 from .config import RPG_CLASSES
 from .utils import RPGLogger
 from . import prompts
@@ -230,6 +231,7 @@ class QuickstartManager:
 
     async def offer(self, message: discord.Message, text: str, chat_fallback):
         """Asks whether a message that reads like a game request should start one."""
+        tracker.begin(message.channel, [(message.author, 1)], "rpg_setup", "offer")
         view = QuickstartOfferView(self, message.author, text, chat_fallback)
         view.message = await message.reply(
             "🎲 This reads like a roleplay setup. Want me to run it as an adventure? "
@@ -248,6 +250,7 @@ class QuickstartManager:
             name="🎲 Setting up an adventure", type=discord.ChannelType.private_thread, auto_archive_duration=10080
         )
         await thread.add_user(owner)
+        tracker.begin(thread, [(owner, 0)], "rpg_setup", "thread")
         conversation = [{"role": "user", "content": request}]
         doc = self.engine.new_session_doc(
             thread.id, guild.id, owner, "Setting up an adventure", {}, "Setup", "",
@@ -265,6 +268,7 @@ class QuickstartManager:
         """A reply from the player in a setup thread: an answer, a change, or an approval."""
         if message.author.id != session.get("owner_id"):
             return
+        tracker.begin(message.channel, [(message.author, 1)], "rpg_setup", "reply")
         async with self._lock(message.channel.id):
             session = await asyncio.to_thread(rpg_sessions_collection.find_one, {"thread_id": message.channel.id})
             if not session or session.get("status") != SETUP_STATUS:

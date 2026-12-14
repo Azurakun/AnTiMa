@@ -3,6 +3,7 @@ import random
 import uuid
 from datetime import datetime
 from utils.db import rpg_sessions_collection, rpg_inventory_collection, rpg_world_state_collection
+from . import npcs
 
 def grant_item_to_player(user_id: str, item_name: str, description: str):
     """Adds an item to the player's permanent inventory."""
@@ -86,60 +87,88 @@ def manage_story_log(thread_id: str, action: str, note: str, status: str = "pend
     except Exception as e:
         return f"System Error: {e}"
 
-def update_world_entity(thread_id: str, category: str, name: str, details: str = None, status: str = "active", attributes: dict = None, memory_add: str = None, age: str = None, **kwargs):
+def _save_npcs(thread_id, before: dict, after: dict):
+    """Writes only the NPC entries an update touched, so concurrent updates to others are kept."""
+    sets = {f"npcs.{k}": v for k, v in after.items() if before.get(k) is not v}
+    unsets = {f"npcs.{k}": "" for k in before if k not in after}
+    op = {}
+    if sets: op["$set"] = sets
+    if unsets: op["$unset"] = unsets
+    if op:
+        rpg_world_state_collection.update_one({"thread_id": int(thread_id)}, op, upsert=True)
+
+
+def _load_npcs(thread_id) -> dict:
+    doc = rpg_world_state_collection.find_one({"thread_id": int(thread_id)}, {"npcs": 1}) or {}
+    return {k: v for k, v in (doc.get("npcs") or {}).items() if isinstance(v, dict)}
+
+
+def update_npc(thread_id: str, name: str, **fields):
+    """Creates or updates one NPC (see npcs.upsert for what the fields mean)."""
+    before = _load_npcs(thread_id)
+    after, key, notes = npcs.upsert(before, name, **fields)
+    _save_npcs(thread_id, before, after)
+    npc = after[key]
+    known = (npc.get("attributes") or {}).get("name_known", True)
+    msg = f"System: Updated npc '{npc['name']}'."
+    if not known:
+        msg += f" The player does not know this name yet: call them '{npcs.display_name(npc)}' in the story."
+    return " ".join([msg] + notes)
+
+
+def merge_npcs(thread_id: str, keep_name: str, duplicate_name: str):
+    """Records that two NPC entries are the same person."""
+    before = _load_npcs(thread_id)
+    after, err = npcs.merge(before, keep_name, duplicate_name)
+    if err:
+        return f"System Error: {err}"
+    _save_npcs(thread_id, before, after)
+    return f"System: '{duplicate_name}' is now recorded as the same person as '{keep_name}'."
+
+
+NPC_FIELDS = ("details", "status", "attributes", "memory_add", "previous_name", "aliases", "name_known",
+              "descriptor", "relationship_change", "relationship_reason")
+
+
+def update_world_entity(thread_id: str, category: str, name: str, details: str = None, status: str = None, attributes: dict = None, memory_add: str = None, age: str = None, **kwargs):
     """
-    Updates or creates an entity. Handles 'memory_add' to push memories to an NPC's history natively.
+    Updates or creates an entity. NPCs go through update_npc (aliases, renames, relationships);
+    other categories are stored as given.
     """
     try:
-        if attributes is None: attributes = {}
-        
-        # Ensures safe conversion of attributes to a standard dictionary
-        if hasattr(attributes, 'items'):
-            try:
-                attributes = dict(attributes)
-            except Exception:
-                safe_attr = {}
-                for k in getattr(attributes, 'keys', lambda: [])():
-                    try: safe_attr[k] = attributes[k]
-                    except Exception: pass
-                attributes = safe_attr
-        for key, val in kwargs.items():
-            if val is not None: attributes[key] = val
-
+        attributes = dict(attributes) if hasattr(attributes, "items") else {}
         if age is not None:
             attributes["age"] = age
+        category = str(category).lower()
+
+        if category == "npc":
+            for k in ("goal", "faction", "location", "role"):
+                if kwargs.get(k) not in (None, ""):
+                    attributes[k] = kwargs.pop(k)
+            extra = {k: kwargs[k] for k in NPC_FIELDS if k in kwargs and kwargs[k] is not None}
+            return update_npc(thread_id, name, details=details, status=status, attributes=attributes,
+                              memory_add=memory_add, **extra)
+
+        for key, val in kwargs.items():
+            if val is not None: attributes[key] = val
+        attributes.pop("memory_add", None)
 
         safe_name = name.strip().replace('.', '_').replace('$', '')
-        db_key = f"{category.lower()}s.{safe_name}"
-
-        existing_data = (rpg_world_state_collection.find_one({"thread_id": int(thread_id)}, {db_key: 1}) or {}).get(category.lower() + "s", {}).get(safe_name, {})
-        
-        final_details = details if details is not None else existing_data.get("details", "")
-        new_attributes = existing_data.get("attributes", {})
-        
-        # Handle 'memory_add' parameter safely to prevent KeyError
-        mem_to_add = memory_add or attributes.pop('memory_add', None)
-        
-        if mem_to_add and category.lower() == 'npc':
-            if 'history' not in new_attributes: new_attributes['history'] = []
-            if not any(mem.get('text') == mem_to_add for mem in new_attributes['history']):
-                new_attributes['history'].append({
-                    "id": str(uuid.uuid4())[:8],
-                    "text": mem_to_add,
-                    "timestamp": datetime.utcnow().isoformat()
-                })
+        db_key = f"{category}s.{safe_name}"
+        existing_data = (rpg_world_state_collection.find_one({"thread_id": int(thread_id)}, {db_key: 1}) or {}).get(category + "s", {}).get(safe_name, {})
+        new_attributes = dict(existing_data.get("attributes", {}))
         new_attributes.update(attributes)
-
         update_payload = {
-            "name": name.strip(), "details": final_details, "status": status,
-            "last_updated": datetime.utcnow(), "attributes": new_attributes 
+            "name": name.strip(),
+            "details": details if details is not None else existing_data.get("details", ""),
+            "status": status or existing_data.get("status") or "active",
+            "last_updated": datetime.utcnow(), "attributes": new_attributes,
         }
-
         rpg_world_state_collection.update_one(
             {"thread_id": int(thread_id)}, {"$set": {db_key: update_payload}}, upsert=True
         )
         return f"System: Updated {category} '{name.strip()}'."
-    except Exception as e: 
+    except Exception as e:
         return f"System Error: {e}"
 
 def update_journal(thread_id: str, log_entry: str):

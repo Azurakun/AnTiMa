@@ -6,6 +6,7 @@ import asyncio
 import re
 from datetime import datetime, timedelta, timezone
 from .memory_handler import load_user_memories
+from utils.interactions import tracker
 
 logger = logging.getLogger(__name__)
 
@@ -112,6 +113,7 @@ async def _initiate_conversation(cog, channel, user):
             return False, "Empty AI response"
 
         # 5. Parse and Send (Handling Splits)
+        tracker.begin(channel, [(user, 0)], "proactive", "proactive")
         parts = text.split('|||')
         
         def replace_mention(match):

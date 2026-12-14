@@ -5,6 +5,7 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 import uvicorn
 import asyncio
+import time
 import json
 import sys
 import os
@@ -19,9 +20,9 @@ from datetime import datetime, timedelta
 from collections import namedtuple
 
 from utils.db import (
-    stats_collection, 
     live_activity_collection, 
     rpg_sessions_collection, 
+    rpg_inventory_collection,
     logs_collection,
     ai_config_collection,
     user_personas_collection,
@@ -36,8 +37,10 @@ from utils.db import (
 from cogs.rpg_system.config import SCENARIOS, PREMADE_CHARACTERS
 from cogs.ai_chat.prompts import SYSTEM_PROMPT
 from cogs.ai_chat.memory_handler import load_user_memories, load_global_memories, summarize_and_save_memory
-from cogs.rpg_system import tools
+from cogs.rpg_system import tools as rpg_tools, npcs as rpg_npcs
 from utils import web_auth
+from utils.interactions import record_web_exchange
+from utils import dashboard_stats
 
 web_chat_sessions_collection = db["web_chat_sessions"]
 web_identities_collection = db["web_identities"]  # Claimed web user IDs (one per browser identity)
@@ -235,56 +238,85 @@ def fetch_rpg_debug_logs(thread_id: str):
         "details": l.get("details", {})
     } for l in logs]
 
+def _iso(v):
+    return v.isoformat() if isinstance(v, datetime) else v
+
+def _plain(v):
+    """Makes Mongo values JSON-safe (dates to ISO strings, ObjectIds dropped)."""
+    if isinstance(v, dict):
+        return {str(k): _plain(x) for k, x in v.items() if k != "_id"}
+    if isinstance(v, list):
+        return [_plain(x) for x in v]
+    if isinstance(v, datetime):
+        return v.isoformat()
+    if isinstance(v, (str, int, float, bool)) or v is None:
+        return v
+    return str(v)
+
 def fetch_rpg_full_memory(thread_id: str):
+    """Everything the inspector shows about one campaign."""
     tid = int(thread_id)
     session = rpg_sessions_collection.find_one({"thread_id": tid})
     if not session: return None
+    world = rpg_world_state_collection.find_one({"thread_id": tid}) or {}
 
-    world_state = rpg_world_state_collection.find_one({"thread_id": tid}) or {}
-    vectors = list(rpg_vector_memory_collection.find({"thread_id": tid}).sort("timestamp", -1).limit(50))
-    
-    clean_vectors = []
-    for v in vectors:
-        clean_vectors.append({
-            "text": v.get("text", "No text"),
-            "timestamp": v.get("timestamp", datetime.utcnow()).isoformat()
-        })
+    def category(key):
+        items = [_plain(v) for v in (world.get(key) or {}).values() if isinstance(v, dict)]
+        for it in items:
+            it.setdefault("attributes", {})
+        return sorted(items, key=lambda x: x.get("last_updated") or "", reverse=True)
 
-    def process_category(category_key):
-        items = []
-        if category_key in world_state:
-            for key, val in world_state[category_key].items():
-                items.append(serialize_world_entity(val))
-        return items
+    players = []
+    for uid, p in (session.get("player_stats") or {}).items():
+        p = _plain(p)
+        p["user_id"] = uid
+        try:
+            inv = rpg_inventory_collection.find_one({"user_id": int(uid)}) or {}
+        except (TypeError, ValueError):
+            inv = {}
+        p["inventory"] = _plain(inv.get("items", []))
+        players.append(p)
 
-    env = world_state.get("environment", {})
-    if "last_updated" in env and isinstance(env["last_updated"], datetime):
-        env["last_updated"] = env["last_updated"].isoformat()
+    turns = _plain(session.get("turn_history", []))
+    memories = [{
+        "text": m.get("text", ""),
+        "kind": (m.get("metadata") or {}).get("type", "memory"),
+        "max_turn_id": (m.get("metadata") or {}).get("max_turn_id"),
+        "timestamp": _iso(m.get("timestamp")),
+    } for m in rpg_vector_memory_collection.find(
+        {"thread_id": tid}, {"text": 1, "metadata": 1, "timestamp": 1}).sort("timestamp", -1).limit(100)]
 
-    raw_logs = world_state.get("story_log", [])
-    for l in raw_logs:
-        if isinstance(l.get("timestamp"), datetime):
-            l["timestamp"] = l["timestamp"].isoformat()
-    
-    raw_logs.sort(key=lambda x: (x.get("status") != "pending", x.get("timestamp", "")), reverse=False)
+    story_log = _plain(world.get("story_log", []))
+    story_log.sort(key=lambda x: str(x.get("timestamp", "")), reverse=True)
 
+    status = "setup" if session.get("status") == "setup" else ("active" if session.get("active") else "archived")
     return {
         "meta": {
-            "title": session.get("title"),
+            "title": session.get("title") or "Untitled adventure",
             "scenario": session.get("scenario_type"),
-            "active": session.get("active"),
-            "turn_count": len(session.get("turn_history", [])),
-            "owner": session.get("owner_name", "Unknown")
+            "status": status,
+            "story_mode": bool(session.get("story_mode")),
+            "owner": session.get("owner_name", "Unknown"),
+            "owner_id": str(session.get("owner_id", "")),
+            "guild_id": str(session.get("guild_id", "")),
+            "thread_id": str(tid),
+            "created_at": _iso(session.get("created_at")),
+            "last_active": _iso(session.get("last_active")),
+            "total_turns": session.get("total_turns") or len(turns),
+            "turns_in_transcript": len(turns),
+            "transcript_start_turn": session.get("transcript_start_turn"),
+            "lore": session.get("lore") or "",
         },
-        "environment": env, 
-        "players": session.get("player_stats", {}),
-        "quests": process_category("quests"),
-        "npcs": process_category("npcs"),
-        "locations": process_category("locations"),
-        "events": process_category("events"),
-        "campaign_log": session.get("campaign_log", [])[-50:], 
-        "story_log": raw_logs,
-        "memories": clean_vectors
+        "environment": _plain(world.get("environment", {})),
+        "players": players,
+        "quests": category("quests"),
+        "npcs": category("npcs"),
+        "locations": category("locations"),
+        "events": category("events"),
+        "journal": _plain(session.get("campaign_log", []))[-100:],
+        "story_log": story_log,
+        "turns": turns[-60:],
+        "memories": memories,
     }
 
 def generate_campaign_document(thread_id: str):
@@ -353,13 +385,22 @@ def generate_campaign_document(thread_id: str):
         doc.append("No NPCs recorded.")
     else:
         for nid, n in npcs.items():
-            doc.append(f"Name: {n.get('name')}")
             attrs = n.get("attributes", {})
-            doc.append(f"Role: {attrs.get('role', 'Character')} | State: {attrs.get('state', 'Unknown')}")
+            doc.append(f"Name: {n.get('name')}")
+            if not attrs.get("name_known", True):
+                doc.append(f"Known to the player as: {attrs.get('descriptor') or 'an unnamed stranger'} (name not yet revealed)")
+            if attrs.get("aliases"):
+                doc.append(f"Also called: {', '.join(map(str, attrs['aliases']))}")
+            doc.append(f"Status: {n.get('status', 'background')} | Role: {attrs.get('role', 'Character')} | Faction: {attrs.get('faction', 'None')}")
             doc.append(f"Gender: {attrs.get('gender', '?')} | Age: {attrs.get('age', '?')} | Race: {attrs.get('race', '?')}")
+            rel = int(attrs.get("relationship") or 0)
+            doc.append(f"Feels about the player: {rpg_npcs.relationship_label(rel)} ({rel:+d})")
+            for e in (attrs.get("relationship_log") or [])[-5:]:
+                doc.append(f"  {e.get('change', 0):+d}: {e.get('reason', '')}")
+            if attrs.get("goal"):
+                doc.append(f"Wants: {attrs['goal']}")
             doc.append(f"Appearance: {attrs.get('appearance', 'N/A')}")
             doc.append(f"Personality: {attrs.get('personality', 'N/A')}")
-            doc.append(f"Relationships: {attrs.get('relationships', attrs.get('relationship', 'None'))}")
             doc.append(f"Summary: {n.get('details')}")
             doc.append(sub_separator)
 
@@ -410,28 +451,9 @@ def generate_campaign_document(thread_id: str):
 
 # --- FETCH FUNCTIONS ---
 
-def fetch_overview():
-    global_stats = stats_collection.find_one({"_id": "global"}) or {}
-    active_rpgs = rpg_sessions_collection.count_documents({"active": {"$ne": False}})
-    return {
-        "messages": global_stats.get("total_messages", 0),
-        "commands": global_stats.get("total_commands", 0),
-        "guilds": global_stats.get("total_guilds", 0),
-        "users": global_stats.get("total_users", 0),
-        "active_rpgs": active_rpgs
-    }
-
 def fetch_details(data_type: str):
     data = []
-    if data_type == "users":
-        cursor = stats_collection.find({"_id": {"$regex": "^user_"}}).sort("messages", -1).limit(50)
-        for doc in cursor: 
-            data.append({"id": doc["_id"], "name": doc.get("name", "Unknown"), "messages": doc.get("messages", 0)})
-    elif data_type == "guilds":
-        cursor = stats_collection.find({"_id": {"$regex": "^guild_"}}).sort("messages", -1).limit(50)
-        for doc in cursor: 
-            data.append({"id": doc["_id"], "name": doc.get("name", "Unknown"), "messages": doc.get("messages", 0)})
-    elif data_type == "rpgs":
+    if data_type == "rpgs":
         cursor = rpg_sessions_collection.find().sort([("active", -1), ("last_active", -1)])
         for doc in cursor:
             if doc.get("delete_requested"): continue
@@ -441,22 +463,12 @@ def fetch_details(data_type: str):
                 "host": doc.get("owner_name"), 
                 "scenario": doc.get("scenario_type"),
                 "is_active": doc.get("active", True),
+                "in_setup": doc.get("status") == "setup",
+                "turns": doc.get("total_turns", 0),
+                "created": doc.get("created_at").strftime("%Y-%m-%d") if isinstance(doc.get("created_at"), datetime) else None,
                 "last_active": doc.get("last_active", datetime.utcnow()).strftime("%Y-%m-%d %H:%M")
             })
-    elif data_type == "commands":
-        global_stats = stats_collection.find_one({"_id": "global"}) or {}
-        cmd_usage = global_stats.get("command_usage", {})
-        for cmd, count in cmd_usage.items():
-            data.append({"command": cmd, "uses": count})
-        data.sort(key=lambda x: x['uses'], reverse=True)
     return data
-
-def fetch_live_feed():
-    cursor = live_activity_collection.find().sort("timestamp", -1).limit(10)
-    return [{
-        "user": d.get("user"), "guild": d.get("guild"), "action": d.get("action"), 
-        "timestamp": d.get("timestamp").strftime("%H:%M:%S") if d.get("timestamp") else ""
-    } for d in cursor]
 
 def fetch_recent_logs():
     cursor = logs_collection.find().sort("created_at", -1).limit(2)
@@ -487,6 +499,44 @@ def fetch_logs_by_date(date_str: str):
 @app.get("/", response_class=HTMLResponse)
 async def get_home(request: Request):
     return templates.TemplateResponse(request=request, name="index.html")
+
+# --- COMMAND CENTER STATISTICS ---
+# Counts are AnTiMa <-> member exchanges only (see utils/interactions.py).
+
+@app.get("/api/stats/overview")
+async def stats_overview(days: int = 30, tz: str = "+00:00", guild_id: str | None = None):
+    return JSONResponse(await run_sync_db(dashboard_stats.overview, db, days, tz, guild_id))
+
+@app.get("/api/stats/health")
+async def stats_health():
+    return JSONResponse(await run_sync_db(dashboard_stats.health, db))
+
+@app.get("/api/stats/ai")
+async def stats_ai(days: int = 30):
+    return JSONResponse(await run_sync_db(dashboard_stats.ai_usage, db, days))
+
+@app.get("/api/stats/members")
+async def stats_members(search: str = "", sort: str = "last_seen", page: int = 1, per_page: int = 25,
+                        guild_id: str | None = None, source: str | None = None):
+    return JSONResponse(await run_sync_db(dashboard_stats.members, db, search, sort, page, per_page, guild_id, source))
+
+@app.get("/api/stats/members/{user_id}")
+async def stats_member(user_id: str, tz: str = "+00:00"):
+    data = await run_sync_db(dashboard_stats.member_detail, db, user_id, tz)
+    if data is None:
+        raise HTTPException(status_code=404, detail="Member not found.")
+    return JSONResponse(data)
+
+@app.get("/api/stats/servers")
+async def stats_servers(days: int = 30):
+    return JSONResponse(await run_sync_db(dashboard_stats.servers, db, days))
+
+@app.get("/api/stats/servers/{guild_id}")
+async def stats_server(guild_id: str, days: int = 30, tz: str = "+00:00"):
+    data = await run_sync_db(dashboard_stats.server_detail, db, guild_id, days, tz)
+    if data is None:
+        raise HTTPException(status_code=404, detail="Server not found.")
+    return JSONResponse(data)
 
 @app.get("/api/details/{data_type}")
 async def get_details_api(data_type: str):
@@ -563,6 +613,16 @@ async def manage_entity(req: ManageEntityRequest):
             return JSONResponse({"error": "Invalid category"}, status_code=400)
             
         collection_key = category_map[req.category]
+
+        if req.action == "merge":
+            # original_name is folded into data.name: they are the same person.
+            keep = (req.data or {}).get("name")
+            if req.category != "npc" or not keep or not req.original_name:
+                return JSONResponse({"error": "Merging needs two characters"}, status_code=400)
+            result = await run_sync_db(rpg_tools.merge_npcs, str(tid), keep, req.original_name)
+            if result.startswith("System Error"):
+                return JSONResponse({"error": result}, status_code=400)
+            return JSONResponse({"status": "merged"})
 
         if req.action == "delete":
             if not req.original_name: return JSONResponse({"error": "Missing name"}, status_code=400)
@@ -808,6 +868,7 @@ async def clear_chat(request: Request):
 @app.post("/api/chat/message")
 async def send_chat_message(req: WebChatMessageRequest, request: Request):
     uid = get_web_uid(request)
+    started = time.monotonic()
     try:
         session = await run_sync_db(lambda: web_chat_sessions_collection.find_one({"user_id": uid}))
         if not session:
@@ -888,6 +949,10 @@ async def send_chat_message(req: WebChatMessageRequest, request: Request):
             }}
         ))
 
+        reply_ms = int((time.monotonic() - started) * 1000)
+        language = (request.headers.get("accept-language") or "").split(",")[0].strip() or None
+        await run_sync_db(record_web_exchange, uid, req.user_name, 1, 1 + (1 if gif_url else 0), reply_ms, language)
+
         msg_count = len(session.get("messages", [])) + 2
         if msg_count % 5 == 0:
             user_mock = WebUserMock(id=uid, name=req.user_name)
@@ -949,12 +1014,13 @@ async def websocket_endpoint(websocket: WebSocket):
     await websocket.accept()
     try:
         while True:
-            overview, feed, logs = await asyncio.gather(
-                run_sync_db(fetch_overview), run_sync_db(fetch_live_feed), run_sync_db(fetch_recent_logs)
+            health, feed, logs = await asyncio.gather(
+                run_sync_db(dashboard_stats.health, db), run_sync_db(dashboard_stats.live_feed, db),
+                run_sync_db(fetch_recent_logs)
             )
-            payload = {"overview": overview, "activities": feed, "logs": logs}
+            payload = {"health": health, "activities": feed, "logs": logs}
             await websocket.send_text(json.dumps(payload, default=str))
-            await asyncio.sleep(2)
+            await asyncio.sleep(5)
     except Exception: pass
 
 if __name__ == "__main__":

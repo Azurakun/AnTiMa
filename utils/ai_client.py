@@ -56,6 +56,9 @@ _PROVIDERS = {
         # Background work (RPG Scribe, summaries, suggested actions) needs reliable tool calling,
         # which the free 8B model lacks. DeepSeek V3.2 is paid (~$0.27/$0.40 per 1M tokens).
         "fast_model": "deepseek/deepseek-v3.2",
+        # Models such as DeepSeek V4.1 "think" by default, and the thinking counts against
+        # max_tokens: a 5-token yes/no check comes back empty. Off unless AI_REASONING=on.
+        "extra_body": {"reasoning": {"enabled": False}},
         "max_retries": 0,
         "rate_limit": (15, 60.0),  # 15 requests per 60 seconds (safety margin below 20)
     },
@@ -319,8 +322,23 @@ def get_client() -> AsyncOpenAI:
             base_url=_config["base_url"],
             max_retries=_config["max_retries"],
         )
+        extra = _config.get("extra_body")
+        if extra and os.environ.get("AI_REASONING", "").lower() not in ("on", "true", "1"):
+            _add_default_body(_client, extra)
         logger.info(f"AI Client created: {AI_PROVIDER.upper()} | Main: {MAIN_MODEL} | Fast: {FAST_MODEL}")
     return _client
+
+
+def _add_default_body(client: AsyncOpenAI, extra: dict) -> None:
+    """Sends `extra` with every chat request; a caller's own extra_body still wins."""
+    completions = client.chat.completions
+    original = completions.create
+
+    async def create(*args, **kwargs):
+        kwargs["extra_body"] = {**extra, **(kwargs.get("extra_body") or {})}
+        return await original(*args, **kwargs)
+
+    completions.create = create
 
 
 # ---------------------------------------------------------------------------

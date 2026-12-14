@@ -1,621 +1,636 @@
 <!DOCTYPE html>
-<html lang="en" class="dark">
+<html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Neural Memory Inspector | AnTiMa</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script>
-        tailwind.config = {
-            darkMode: 'class',
-            theme: { 
-                extend: { 
-                    colors: { 
-                        discord: '#5865F2', 
-                        darkbg: '#05030a', 
-                        card: '#0f0b1c', 
-                        hover: '#170f2b', 
-                        sidebar: '#07040d',
-                        terminal: '#030206',
-                        accent: '#a78bfa'
-                    },
-                    fontFamily: {
-                        mono: ['"Fira Code"', '"Courier New"', 'Courier', 'monospace']
-                    }
-                } 
-            }
-        }
-    </script>
-    <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;700&display=swap" rel="stylesheet">
-    <style>
-        ::-webkit-scrollbar { width: 8px; height: 8px; }
-        ::-webkit-scrollbar-track { background: #05030a; }
-        ::-webkit-scrollbar-thumb { background: #1a103c; border-radius: 4px; }
-        ::-webkit-scrollbar-thumb:hover { background: #8b5cf6; }
-        .fade-in { animation: fadeIn 0.2s ease-in-out; }
-        @keyframes fadeIn { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
-        .blink { animation: blinker 1s step-end infinite; }
-        @keyframes blinker { 50% { opacity: 0; } }
-        .terminal-text { font-family: 'Fira Code', monospace; }
-        .log-entry:hover { background-color: rgba(255, 255, 255, 0.05); }
-        .edit-btn { @apply opacity-0 group-hover:opacity-100 transition px-2 py-1 text-[10px] bg-blue-600 rounded hover:bg-blue-500 text-white font-bold ml-2; }
-        .delete-btn { @apply opacity-0 group-hover:opacity-100 transition px-2 py-1 text-[10px] bg-red-600 rounded hover:bg-red-500 text-white font-bold ml-1; }
-        .thought-bubble { border-left: 3px solid #6366f1; background: rgba(99, 102, 241, 0.05); }
-        .tool-use { border-left: 3px solid #f59e0b; background: rgba(245, 158, 11, 0.05); }
-        .system-alert { border-left: 3px solid #ef4444; background: rgba(239, 68, 68, 0.05); }
-        
-        /* Unified Theme Borders Overrides */
-        .bg-card, nav, aside, hr {
-            border-color: rgba(139, 92, 246, 0.15) !important;
-        }
-        .bg-card {
-            box-shadow: 0 4px 24px rgba(0, 0, 0, 0.5);
-        }
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Campaign inspector | AnTiMa</title>
+<style>
+:root {
+  color-scheme: dark;
+  --page: #0b0b0b; --surface: #191919; --surface-2: #222222; --hover: #2a2a2a;
+  --ink: #efefef; --ink-2: #9c9c9c; --ink-3: #6f6f6f;
+  --grid: #303030; --axis: #474747; --ring: rgba(255,255,255,0.10);
+  --accent: #338ced; --series-1: #338ced; --series-2: #e76624;
+  --good: #0aac23; --good-text: #53c556; --warning: #fbb315; --critical: #dc3c3d;
+  --radius: 10px;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font-size: 14px; line-height: 1.5; }
+a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
+button, select, input, textarea { font: inherit; color: inherit; }
+.num { font-variant-numeric: tabular-nums; }
+.muted { color: var(--ink-2); } .faint { color: var(--ink-3); } .small { font-size: 12px; }
+
+.app { display: grid; grid-template-columns: 220px 1fr; min-height: 100vh; }
+aside { background: var(--surface); border-right: 1px solid var(--ring); display: flex; flex-direction: column; position: sticky; top: 0; height: 100vh; }
+.brand { padding: 18px 18px 14px; font-weight: 650; font-size: 16px; }
+.brand span { color: var(--ink-2); font-weight: 400; }
+nav { padding: 4px 10px; display: flex; flex-direction: column; gap: 2px; flex: 1; overflow-y: auto; }
+nav button, nav a { all: unset; cursor: pointer; padding: 8px 10px; border-radius: 7px; color: var(--ink-2); display: flex; justify-content: space-between; }
+nav button:hover, nav a:hover { background: var(--hover); color: var(--ink); text-decoration: none; }
+nav button.active { background: var(--surface-2); color: var(--ink); box-shadow: inset 2px 0 0 var(--accent); }
+nav .count { color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+nav .sep { height: 1px; background: var(--ring); margin: 8px 4px; }
+.side-foot { padding: 14px 18px; border-top: 1px solid var(--ring); font-size: 12px; color: var(--ink-2); display: flex; flex-direction: column; gap: 4px; }
+
+main { min-width: 0; }
+header { position: sticky; top: 0; z-index: 5; background: rgba(11,11,11,0.92); backdrop-filter: blur(6px); border-bottom: 1px solid var(--ring);
+  display: flex; align-items: center; gap: 12px; padding: 12px 28px; flex-wrap: wrap; }
+header h1 { font-size: 17px; margin: 0; font-weight: 650; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.content { padding: 24px 28px 48px; display: flex; flex-direction: column; gap: 20px; max-width: 1400px; }
+.view { display: none; flex-direction: column; gap: 20px; } .view.on { display: flex; }
+
+.btn { cursor: pointer; background: var(--surface-2); border: 1px solid var(--ring); border-radius: 8px; padding: 6px 12px; text-decoration: none; display: inline-block; }
+.btn:hover { background: var(--hover); text-decoration: none; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.btn.danger { color: #ff8a8a; }
+.btn.sm { padding: 2px 8px; font-size: 12px; }
+select, input[type=text], textarea { background: var(--page); border: 1px solid var(--ring); border-radius: 8px; padding: 7px 10px; outline: none; width: 100%; }
+textarea { resize: vertical; min-height: 70px; }
+select:focus, input:focus, textarea:focus { border-color: var(--accent); }
+label.f { display: block; color: var(--ink-2); font-size: 12px; margin-bottom: 4px; }
+
+.note { background: var(--surface); border: 1px solid var(--ring); border-radius: var(--radius); padding: 10px 14px; color: var(--ink-2); font-size: 13px; }
+.grid { display: grid; gap: 16px; }
+.g-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.g-2 { grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); }
+.g-3 { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+@media (max-width: 1100px) { .g-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .g-2 { grid-template-columns: 1fr; } }
+.card { background: var(--surface); border: 1px solid var(--ring); border-radius: var(--radius); padding: 16px 18px; min-width: 0; }
+.card h2 { font-size: 14px; margin: 0 0 2px; font-weight: 650; }
+.card .sub { color: var(--ink-2); font-size: 12px; margin: 0 0 12px; }
+.card-head { display: flex; align-items: flex-start; gap: 10px; }
+.card-head > div { flex: 1; min-width: 0; }
+.card.click { cursor: pointer; } .card.click:hover { border-color: var(--axis); }
+.tile .label { color: var(--ink-2); font-size: 13px; }
+.tile .value { font-size: 28px; font-weight: 650; margin-top: 4px; }
+.tile .foot { font-size: 12px; color: var(--ink-2); margin-top: 2px; }
+.empty { color: var(--ink-3); padding: 18px 0; text-align: center; }
+
+.tag { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: 11px; background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--ring); white-space: nowrap; }
+.tag.good { color: var(--good-text); border-color: rgba(83,197,86,.35); }
+.tag.warn { color: var(--warning); border-color: rgba(251,179,21,.35); }
+.tag.bad { color: #ff8a8a; border-color: rgba(220,60,61,.4); }
+.tag.info { color: #7db8f3; border-color: rgba(51,140,237,.4); }
+
+.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px 16px; }
+.facts div span { display: block; color: var(--ink-2); font-size: 12px; }
+.facts div b { font-weight: 600; word-break: break-word; }
+.prose { white-space: pre-wrap; word-break: break-word; }
+.clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.list { display: flex; flex-direction: column; }
+.list > .row { padding: 10px 0; border-bottom: 1px solid var(--grid); display: flex; gap: 12px; align-items: flex-start; }
+.list > .row:last-child { border-bottom: 0; }
+.list > .row > .body { flex: 1; min-width: 0; }
+.row .meta { color: var(--ink-3); font-size: 12px; white-space: nowrap; }
+.actions { display: flex; gap: 6px; flex: none; }
+
+/* character sheet */
+.meter { margin-top: 6px; }
+.meter .lbl { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink-2); }
+.meter .track { height: 8px; background: var(--surface-2); border-radius: 4px; overflow: hidden; margin-top: 3px; }
+.meter .fill { height: 100%; border-radius: 0 4px 4px 0; }
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; }
+.stats div { background: var(--surface-2); border-radius: 8px; padding: 6px 8px; text-align: center; }
+.stats span { display: block; font-size: 11px; color: var(--ink-2); }
+.stats b { font-size: 16px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* transcript */
+.turn { border-bottom: 1px solid var(--grid); padding: 14px 0; display: grid; grid-template-columns: 70px 1fr; gap: 12px; }
+.turn:last-child { border-bottom: 0; }
+.turn .no { color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.turn .player { border-left: 2px solid var(--series-1); padding-left: 10px; margin-bottom: 8px; }
+.turn .gm { border-left: 2px solid var(--series-2); padding-left: 10px; color: #d6d6d6; }
+.turn .who { font-size: 12px; color: var(--ink-2); margin-bottom: 2px; }
+.legend { display: flex; gap: 16px; font-size: 12px; color: var(--ink-2); flex-wrap: wrap; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+
+/* drawer + dialog */
+.shade { position: fixed; inset: 0; background: rgba(0,0,0,0.55); z-index: 20; display: none; } .shade.on { display: block; }
+.drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(720px, 100vw); background: var(--page); border-left: 1px solid var(--ring);
+  z-index: 21; overflow-y: auto; transform: translateX(100%); transition: transform .18s ease; }
+.drawer.on { transform: none; }
+.drawer-head { position: sticky; top: 0; background: var(--page); padding: 16px 20px; border-bottom: 1px solid var(--ring); display: flex; align-items: center; gap: 10px; z-index: 1; }
+.drawer-head h3 { margin: 0; font-size: 16px; flex: 1; min-width: 0; }
+.drawer-body { padding: 20px; display: flex; flex-direction: column; gap: 16px; }
+dialog { background: var(--surface); color: var(--ink); border: 1px solid var(--ring); border-radius: 12px; padding: 0; width: min(560px, 94vw); }
+dialog::backdrop { background: rgba(0,0,0,0.6); }
+dialog form { display: flex; flex-direction: column; gap: 12px; padding: 20px; max-height: 85vh; overflow-y: auto; }
+dialog h3 { margin: 0 0 4px; font-size: 16px; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.err { color: #ff8a8a; font-size: 13px; }
+</style>
 </head>
-<body class="bg-darkbg text-gray-100 font-sans h-screen flex flex-col overflow-hidden selection:bg-discord selection:text-white">
-
-    <nav class="bg-card border-b border-gray-700 p-4 shrink-0 shadow-md z-20 flex justify-between items-center px-6">
-        <div class="flex items-center gap-4">
-            <div class="w-8 h-8 rounded bg-gradient-to-br from-purple-500 to-indigo-600 flex items-center justify-center text-lg shadow-lg">🧠</div>
-            <h1 class="text-xl font-bold tracking-wide text-white">Neural Memory Inspector</h1>
-        </div>
-        <div class="flex items-center gap-4">
-            <div id="connection-status" class="text-xs font-mono text-gray-500 bg-black/30 px-3 py-1 rounded-full border border-gray-700 flex items-center gap-2">
-                <span class="w-2 h-2 rounded-full bg-gray-500 animate-pulse"></span> Connecting...
-            </div>
-        </div>
+<body>
+<div class="app">
+  <aside>
+    <div class="brand">AnTiMa <span>Campaign inspector</span></div>
+    <nav id="nav">
+      <button data-view="overview" class="active">Overview</button>
+      <button data-view="story">Story so far <span class="count" id="n-turns"></span></button>
+      <button data-view="quests">Quests <span class="count" id="n-quests"></span></button>
+      <button data-view="npcs">Characters <span class="count" id="n-npcs"></span></button>
+      <button data-view="locations">Places <span class="count" id="n-locations"></span></button>
+      <button data-view="events">Events <span class="count" id="n-events"></span></button>
+      <button data-view="notes">Game master notes <span class="count" id="n-notes"></span></button>
+      <button data-view="memory">Long-term memory <span class="count" id="n-memory"></span></button>
+      <div class="sep"></div>
+      <a href="/#rpg">Back to Command Center</a>
     </nav>
-
-    <div class="flex flex-1 overflow-hidden">
-        
-        <aside class="w-64 bg-sidebar border-r border-gray-700 flex flex-col shrink-0 transition-all">
-            <div class="p-6 border-b border-gray-800">
-                <h2 class="text-[10px] font-bold text-gray-500 uppercase tracking-widest mb-4">Memory Banks</h2>
-                <nav class="space-y-1">
-                    <button onclick="switchTab('overview')" id="nav-overview" class="nav-item active w-full text-left px-4 py-3 rounded-lg flex items-center gap-3 bg-discord text-white text-sm font-bold shadow-md transition-all"><span>📊</span> Overview</button>
-                    <button onclick="switchTab('quests')" id="nav-quests" class="nav-item w-full text-left px-4 py-3 rounded-lg flex items-center gap-3 text-gray-400 hover:bg-gray-800 hover:text-gray-200 text-sm font-bold transition-all"><span>🛡️</span> Quests</button>
-                    <button onclick="switchTab('story-log')" id="nav-story-log" class="nav-item w-full text-left px-4 py-3 rounded-lg flex items-center gap-3 text-gray-400 hover:bg-gray-800 hover:text-gray-200 text-sm font-bold transition-all"><span>📝</span> Story Log</button>
-                    <button onclick="switchTab('events')" id="nav-events" class="nav-item w-full text-left px-4 py-3 rounded-lg flex items-center gap-3 text-gray-400 hover:bg-gray-800 hover:text-gray-200 text-sm font-bold transition-all"><span>📅</span> Events</button>
-                    <button onclick="switchTab('npcs')" id="nav-npcs" class="nav-item w-full text-left px-4 py-3 rounded-lg flex items-center gap-3 text-gray-400 hover:bg-gray-800 hover:text-gray-200 text-sm font-bold transition-all"><span>👥</span> NPC Registry</button>
-                    <button onclick="switchTab('locations')" id="nav-locations" class="nav-item w-full text-left px-4 py-3 rounded-lg flex items-center gap-3 text-gray-400 hover:bg-gray-800 hover:text-gray-200 text-sm font-bold transition-all"><span>📍</span> Locations</button>
-                    <div class="my-2 border-t border-gray-800"></div>
-                    <button onclick="switchTab('logs')" id="nav-logs" class="nav-item w-full text-left px-4 py-3 rounded-lg flex items-center gap-3 text-green-400 hover:bg-green-900/20 text-sm font-mono font-bold border border-transparent hover:border-green-800 transition-all"><span>>_</span> DM Terminal</button>
-                </nav>
-            </div>
-            
-            <div class="mt-auto p-6 space-y-4">
-                 <a id="export-btn" href="#" target="_blank" class="w-full text-center block px-4 py-2 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-300 font-bold text-sm border border-gray-600 transition shadow-lg">💾 Export Story</a>
-                 <div class="bg-black/40 p-4 rounded-xl border border-gray-800 backdrop-blur-sm">
-                    <h3 class="text-[10px] font-bold text-gray-500 uppercase mb-3">Live Session Metadata</h3>
-                    <div id="sidebar-meta" class="text-xs space-y-2 text-gray-400 font-mono"><div class="animate-pulse">Loading stream...</div></div>
-                 </div>
-            </div>
-        </aside>
-
-        <main class="flex-1 overflow-y-auto bg-darkbg p-8 custom-scrollbar relative">
-            
-            <div id="view-overview" class="tab-view fade-in space-y-8">
-                <div class="flex items-center justify-between">
-                    <div>
-                        <h2 class="text-3xl font-bold text-white tracking-tight" id="meta-title">Loading...</h2>
-                        <div class="text-sm text-gray-400 mt-1 flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-green-500"></span> Live Neural Link Active</div>
-                    </div>
-                    <span class="px-4 py-1.5 bg-green-500/10 text-green-400 border border-green-500/30 rounded-full text-xs font-bold uppercase tracking-wider shadow-sm">Active Session</span>
-                </div>
-                <div class="grid grid-cols-1 md:grid-cols-4 gap-6">
-                    <div class="bg-card p-6 rounded-2xl border border-gray-700 shadow-lg relative overflow-hidden group">
-                        <div class="absolute top-0 right-0 p-4 opacity-10 text-6xl group-hover:scale-110 transition-transform">📜</div>
-                        <div class="text-gray-500 text-xs font-bold uppercase tracking-wider">Total Turns</div>
-                        <div class="text-4xl font-bold text-white mt-2" id="stat-turns">-</div>
-                    </div>
-                    <div class="bg-card p-6 rounded-2xl border border-gray-700 shadow-lg relative overflow-hidden group">
-                         <div class="absolute top-0 right-0 p-4 opacity-10 text-6xl group-hover:scale-110 transition-transform">👥</div>
-                         <div class="text-gray-500 text-xs font-bold uppercase tracking-wider">NPCs Met</div>
-                         <div class="text-4xl font-bold text-blue-400 mt-2" id="stat-npcs">-</div>
-                    </div>
-                     <div class="bg-card p-6 rounded-2xl border border-gray-700 shadow-lg relative overflow-hidden group">
-                         <div class="absolute top-0 right-0 p-4 opacity-10 text-6xl group-hover:scale-110 transition-transform">🛡️</div>
-                         <div class="text-gray-500 text-xs font-bold uppercase tracking-wider">Active Quests</div>
-                         <div class="text-4xl font-bold text-orange-400 mt-2" id="stat-quests">-</div>
-                    </div>
-                     <div class="bg-card p-6 rounded-2xl border border-gray-700 shadow-lg relative overflow-hidden group">
-                         <div class="absolute top-0 right-0 p-4 opacity-10 text-6xl group-hover:scale-110 transition-transform">📍</div>
-                         <div class="text-gray-500 text-xs font-bold uppercase tracking-wider">Locations</div>
-                         <div class="text-4xl font-bold text-emerald-400 mt-2" id="stat-locs">-</div>
-                    </div>
-                </div>
-                <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                    <div class="bg-card rounded-2xl border border-gray-700 overflow-hidden shadow-md">
-                        <div class="bg-gray-800/50 px-6 py-4 border-b border-gray-700"><h3 class="font-bold text-gray-200 flex items-center gap-2">🎭 Adventuring Party</h3></div>
-                        <div id="overview-party" class="p-6 space-y-3"></div>
-                    </div>
-                    <div class="bg-card rounded-2xl border border-gray-700 overflow-hidden shadow-md">
-                        <div class="bg-gray-800/50 px-6 py-4 border-b border-gray-700 flex justify-between items-center">
-                            <h3 class="font-bold text-orange-400 flex items-center gap-2">🛡️ Current Objectives</h3>
-                            <button onclick="switchTab('quests')" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded text-white transition">View All</button>
-                        </div>
-                        <div id="overview-quests" class="p-6 space-y-3"></div>
-                    </div>
-                </div>
-            </div>
-
-            <div id="view-quests" class="tab-view hidden fade-in max-w-6xl mx-auto space-y-8">
-                <div class="flex justify-between items-center">
-                    <h2 class="text-2xl font-bold text-orange-400 flex items-center gap-3"><span class="bg-orange-500/10 p-2 rounded-lg border border-orange-500/20 text-xl">🛡️</span> Active Objectives</h2>
-                    <button onclick="openEntityForm('quest')" class="bg-orange-600 hover:bg-orange-500 text-white px-3 py-1.5 rounded text-sm font-bold shadow">+ Add Quest</button>
-                </div>
-                <div id="container-quests-active" class="grid gap-4"></div>
-                <div class="opacity-70 hover:opacity-100 transition-opacity">
-                    <h2 class="text-xl font-bold text-green-400 mb-4 flex items-center gap-3"><span class="bg-green-500/10 p-2 rounded-lg border border-green-500/20 text-lg">✅</span> Completed Log</h2>
-                    <div id="container-quests-completed" class="grid gap-4"></div>
-                </div>
-            </div>
-
-            <div id="view-story-log" class="tab-view hidden fade-in max-w-6xl mx-auto space-y-8">
-                <div class="flex justify-between items-center">
-                    <h2 class="text-2xl font-bold text-yellow-400 flex items-center gap-3"><span class="bg-yellow-500/10 p-2 rounded-lg border border-yellow-500/20 text-xl">📌</span> Pending Directives</h2>
-                    <button onclick="openLogForm()" class="bg-yellow-600 hover:bg-yellow-500 text-white px-3 py-1.5 rounded text-sm font-bold shadow">+ Add Note</button>
-                </div>
-                <p class="text-gray-400 text-sm mb-4">Active orders, promises, or tasks the AI is currently tracking.</p>
-                <div id="container-story-pending" class="grid gap-4"></div>
-                <div class="opacity-70 hover:opacity-100 transition-opacity mt-8">
-                    <h2 class="text-xl font-bold text-blue-400 mb-4 flex items-center gap-3"><span class="bg-blue-500/10 p-2 rounded-lg border border-blue-500/20 text-lg">🗃️</span> Resolved History</h2>
-                    <p class="text-gray-500 text-xs mb-4">Completed or fulfilled directives.</p>
-                    <div id="container-story-resolved" class="space-y-3"></div>
-                </div>
-            </div>
-
-            <div id="view-events" class="tab-view hidden fade-in max-w-5xl mx-auto">
-                <h2 class="text-2xl font-bold text-yellow-400 mb-6 flex items-center gap-3"><span class="bg-yellow-500/10 p-2 rounded-lg border border-yellow-500/20">📅</span> Event Timeline</h2>
-                <div id="container-events" class="space-y-4 relative border-l-2 border-gray-700 ml-4 pl-8"></div>
-            </div>
-
-            <div id="view-npcs" class="tab-view hidden fade-in max-w-7xl mx-auto">
-                <div class="flex justify-between items-center mb-6">
-                    <h2 class="text-2xl font-bold text-blue-400 flex items-center gap-3"><span class="bg-blue-500/10 p-2 rounded-lg border border-blue-500/20">👥</span> NPC Registry</h2>
-                    <button onclick="openEntityForm('npc')" class="bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-lg transition">+ Add NPC</button>
-                </div>
-                <div id="container-npcs" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6"></div>
-            </div>
-
-            <div id="view-locations" class="tab-view hidden fade-in max-w-6xl mx-auto">
-                <div class="flex justify-between items-center mb-6">
-                    <h2 class="text-2xl font-bold text-emerald-400 flex items-center gap-3"><span class="bg-emerald-500/10 p-2 rounded-lg border border-emerald-500/20">📍</span> World Map</h2>
-                    <button onclick="openEntityForm('location')" class="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 rounded text-sm font-bold shadow">+ Add Location</button>
-                </div>
-                <div id="container-locations" class="grid grid-cols-1 md:grid-cols-2 gap-6"></div>
-            </div>
-
-            <div id="view-logs" class="tab-view hidden fade-in h-full flex flex-col gap-4">
-                <div class="flex justify-between items-end pb-2 border-b border-gray-800">
-                    <div>
-                        <h2 class="text-2xl font-bold text-green-500 font-mono tracking-tighter flex items-center gap-2"><span class="animate-pulse">>_</span> SYSTEM_DEBUG_TERMINAL</h2>
-                        <div class="text-[10px] text-gray-500 font-mono uppercase tracking-widest mt-1">AnTiMa Core v2.5 // Live Neural Stream</div>
-                    </div>
-                    <div class="flex gap-2 text-xs font-mono">
-                        <div class="px-2 py-1 bg-gray-800 rounded text-gray-400">STATUS: <span class="text-green-400">ONLINE</span></div>
-                        <div class="px-2 py-1 bg-gray-800 rounded text-gray-400" id="terminal-clock">00:00:00</div>
-                    </div>
-                </div>
-                <div class="flex flex-1 gap-4 overflow-hidden min-h-0">
-                    <div class="flex-1 bg-terminal rounded-lg border border-gray-800 p-4 font-mono text-xs text-gray-300 overflow-y-auto custom-scrollbar shadow-inner flex flex-col" id="terminal-container">
-                        <div class="mb-4 text-gray-600 select-none">// Initializing connection to neural backend...<br>// Authenticated. Streaming logs...</div>
-                        <div id="terminal-output" class="space-y-0.5 flex-1 pb-12"></div>
-                        <div class="mt-2 text-green-500 font-bold flex items-center gap-1"><span>$</span> <span class="blink w-2 h-4 bg-green-500 block"></span></div>
-                    </div>
-                    <div class="w-1/3 bg-gray-900 rounded-lg border border-gray-700 flex flex-col shadow-lg">
-                         <div class="bg-gray-800 px-4 py-2 border-b border-gray-700 flex justify-between items-center">
-                             <h3 class="text-xs font-bold uppercase text-gray-300 font-mono">Data Packet Inspector</h3>
-                             <span class="text-[10px] text-gray-500">JSON</span>
-                         </div>
-                         <div class="p-4 overflow-y-auto text-xs font-mono text-blue-300 custom-scrollbar flex-1 whitespace-pre-wrap select-text" id="json-viewer">// Select a log entry...</div>
-                    </div>
-                </div>
-            </div>
-
-        </main>
+    <div class="side-foot">
+      <div id="sync">Loading…</div>
+      <a id="export" href="#">Download story as text</a>
     </div>
+  </aside>
 
-    <div id="quest-modal" class="fixed inset-0 bg-black/80 hidden z-[100] flex justify-center items-center backdrop-blur-sm p-4 fade-in" onclick="closeModal('quest-modal')">
-        <div class="bg-card w-full max-w-2xl rounded-2xl shadow-2xl border border-gray-700 flex flex-col overflow-hidden transform transition-all scale-100" onclick="event.stopPropagation()">
-            <div class="p-6 border-b border-gray-700 bg-gray-800 flex justify-between items-center">
-                <div>
-                    <h2 id="modal-quest-name" class="text-2xl font-bold text-orange-400">Quest Name</h2>
-                    <div id="modal-quest-status" class="text-xs font-bold uppercase tracking-wider mt-1">ACTIVE</div>
-                </div>
-                <button onclick="closeModal('quest-modal')" class="bg-gray-700 hover:bg-gray-600 rounded-full p-2 transition text-gray-300 hover:text-white">✕</button>
-            </div>
-            <div class="p-8 space-y-6 bg-darkbg">
-                <div><h3 class="text-gray-500 font-bold uppercase text-[10px] mb-2">Description</h3><p id="modal-quest-desc" class="text-gray-300 leading-relaxed text-sm"></p></div>
-                <div class="grid grid-cols-2 gap-4">
-                    <div class="bg-card p-3 rounded border border-gray-700"><h3 class="text-blue-400 font-bold uppercase text-[10px] mb-1">Issuer</h3><div id="modal-quest-issuer" class="text-white text-sm"></div></div>
-                    <div class="bg-card p-3 rounded border border-gray-700"><h3 class="text-green-400 font-bold uppercase text-[10px] mb-1">Condition</h3><div id="modal-quest-trigger" class="text-white text-sm font-mono text-xs"></div></div>
-                </div>
-                <div><h3 class="text-yellow-500 font-bold uppercase text-[10px] mb-2">Rewards</h3><div id="modal-quest-rewards" class="text-yellow-100/80 italic text-sm"></div></div>
-            </div>
+  <main>
+    <header>
+      <h1 id="title">Loading…</h1>
+      <span id="status-tag"></span>
+    </header>
+    <div class="content">
+      <div id="load-error" class="note" style="display:none"></div>
+
+      <section class="view on" id="v-overview">
+        <div class="grid g-tiles" id="tiles"></div>
+        <div class="grid g-2">
+          <div class="card"><h2>Current scene</h2><p class="sub">What the game master sees at the start of every turn</p><div id="scene"></div></div>
+          <div class="card"><h2>Campaign</h2><p class="sub">Setup and progress</p><div class="facts" id="facts"></div></div>
         </div>
-    </div>
-
-    <div id="npc-modal" class="fixed inset-0 bg-black/80 hidden z-[100] flex justify-center items-center backdrop-blur-sm p-4 fade-in" onclick="closeModal('npc-modal')">
-        <div class="bg-card w-full max-w-4xl rounded-2xl shadow-2xl border border-gray-700 flex flex-col max-h-[90vh] overflow-hidden" onclick="event.stopPropagation()">
-            <div class="p-6 border-b border-gray-700 bg-gray-800 flex justify-between items-center">
-                <div class="flex items-center gap-4">
-                    <div class="w-12 h-12 rounded-full bg-gradient-to-br from-blue-600 to-purple-600 flex items-center justify-center text-xl font-bold text-white shadow-inner">👤</div>
-                    <div>
-                        <h2 id="modal-npc-name" class="text-3xl font-bold text-white tracking-tight">NPC Name</h2>
-                        <div id="modal-npc-role" class="text-gray-500 text-xs font-bold uppercase tracking-wider mt-1">Role / Class</div>
-                    </div>
-                </div>
-                <div class="flex gap-2">
-                    <button onclick="openEntityForm('npc', document.getElementById('modal-npc-name').innerText)" class="bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-1 rounded text-xs font-bold transition">Edit Profile</button>
-                    <button onclick="closeModal('npc-modal')" class="bg-gray-700 hover:bg-gray-600 rounded-full p-2 transition text-gray-300 hover:text-white ml-2">✕</button>
-                </div>
-            </div>
-            <div class="flex flex-1 overflow-hidden">
-                <div class="w-1/3 bg-darkbg border-r border-gray-700 p-6 overflow-y-auto custom-scrollbar space-y-6">
-                     <div class="grid grid-cols-2 gap-3 text-center">
-                        <div class="bg-card p-2 rounded border border-gray-700"><div class="text-[10px] uppercase text-gray-500 font-bold">Age</div><div id="modal-npc-age" class="text-white font-bold">-</div></div>
-                        <div class="bg-card p-2 rounded border border-gray-700"><div class="text-[10px] uppercase text-gray-500 font-bold">Race</div><div id="modal-npc-race" class="text-white font-bold">-</div></div>
-                    </div>
-                    <div><h3 class="text-blue-400 font-bold uppercase text-[10px] mb-1">State</h3><div id="modal-npc-state" class="font-bold">-</div></div>
-                    <div><h3 class="text-gray-500 font-bold uppercase text-[10px] mb-1">Appearance</h3><p id="modal-npc-app" class="text-gray-300 text-xs leading-relaxed"></p></div>
-                    <div><h3 class="text-gray-500 font-bold uppercase text-[10px] mb-1">Personality</h3><p id="modal-npc-personality" class="text-gray-300 text-xs leading-relaxed"></p></div>
-                    <div><h3 class="text-gray-500 font-bold uppercase text-[10px] mb-1">Relationships</h3><p id="modal-npc-rel" class="text-blue-200 text-xs italic"></p></div>
-                </div>
-                <div class="w-2/3 bg-gray-900/50 p-6 flex flex-col overflow-hidden">
-                    <div class="flex justify-between items-center mb-4">
-                        <h3 class="text-lg font-bold text-emerald-400 flex items-center gap-2"><span>🧠</span> Individual Memory Bank</h3>
-                        <div class="flex gap-2">
-                             <select id="new-mem-type" class="bg-gray-800 border border-gray-600 text-white text-xs rounded px-2 py-1 outline-none">
-                                 <option value="achievement">🏆 Achievement</option>
-                                 <option value="activity">🏃 Activity</option>
-                                 <option value="interaction">💬 Interaction</option>
-                                 <option value="secret">🔒 Secret</option>
-                             </select>
-                             <button onclick="addNPCMemory()" class="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1 rounded text-xs font-bold">+ Add</button>
-                        </div>
-                    </div>
-                    <textarea id="new-mem-text" placeholder="Record a significant act, key activity, or memory for this NPC..." class="w-full bg-black/30 border border-gray-700 rounded p-3 text-sm text-white focus:border-emerald-500 outline-none h-20 mb-4 resize-none transition"></textarea>
-                    <div id="npc-memory-list" class="flex-1 overflow-y-auto custom-scrollbar space-y-3 pr-2"></div>
-                </div>
-            </div>
+        <div class="card"><h2>Player character</h2><p class="sub">Stats the game master updates with its tools</p><div id="party"></div></div>
+        <div class="grid g-2">
+          <div class="card"><div class="card-head"><div><h2>Open quests</h2><p class="sub">Most recently updated first</p></div><button class="btn sm" data-go="quests">All quests</button></div><div id="ov-quests"></div></div>
+          <div class="card"><div class="card-head"><div><h2>Pending notes</h2><p class="sub">Promises and orders the game master is tracking</p></div><button class="btn sm" data-go="notes">All notes</button></div><div id="ov-notes"></div></div>
         </div>
-    </div>
+        <div class="card"><h2>Setting and lore</h2><p class="sub">The premise the campaign was started with</p><div id="lore" class="prose muted"></div></div>
+      </section>
 
-    <div id="entity-form-modal" class="fixed inset-0 bg-black/90 hidden z-[110] flex justify-center items-center backdrop-blur-sm p-4 fade-in" onclick="closeModal('entity-form-modal')">
-        <div class="bg-sidebar w-full max-w-xl rounded-2xl shadow-2xl border border-gray-600 flex flex-col max-h-[90vh] overflow-hidden" onclick="event.stopPropagation()">
-            <div class="p-4 border-b border-gray-700 bg-gray-800 flex justify-between items-center">
-                <h2 id="entity-form-title" class="text-xl font-bold text-white">Manage Entity</h2>
-                <button onclick="closeModal('entity-form-modal')" class="text-gray-400 hover:text-white">✕</button>
-            </div>
-            <div class="p-6 overflow-y-auto custom-scrollbar flex-1 space-y-4">
-                <input type="hidden" id="ent-original-name">
-                <input type="hidden" id="ent-category">
-                <div>
-                    <label class="text-xs font-bold text-gray-500 uppercase block mb-1">Name</label>
-                    <input id="ent-name" type="text" class="w-full bg-darkbg border border-gray-700 rounded p-2 text-white focus:border-blue-500 outline-none">
-                </div>
-                <div>
-                    <label class="text-xs font-bold text-gray-500 uppercase block mb-1">Status</label>
-                    <select id="ent-status" class="w-full bg-darkbg border border-gray-700 rounded p-2 text-white text-sm">
-                        <option value="active">Active (Forces Presence)</option>
-                        <option value="background">Background (Auto-Location)</option>
-                        <option value="completed">Completed (Quest)</option>
-                    </select>
-                </div>
-                <div>
-                    <label class="text-xs font-bold text-gray-500 uppercase block mb-1">Details / Description</label>
-                    <textarea id="ent-details" class="w-full bg-darkbg border border-gray-700 rounded p-2 text-white text-sm h-32"></textarea>
-                </div>
-                <div id="ent-attrs-container" class="space-y-4 pt-2 border-t border-gray-700"></div>
-                <button onclick="submitEntityForm()" class="w-full bg-blue-600 hover:bg-blue-500 text-white py-3 rounded font-bold shadow-lg transition mt-4">Save</button>
-            </div>
+      <section class="view" id="v-story">
+        <div class="note" id="story-note"></div>
+        <div class="card">
+          <div class="card-head"><div><h2>Recent turns</h2><p class="sub">Newest first. Older turns are summarised into long-term memory.</p></div></div>
+          <div class="legend" style="margin-bottom:6px"><span><i style="background:var(--series-1)"></i>Player</span><span><i style="background:var(--series-2)"></i>Game master</span></div>
+          <div id="turns"></div>
         </div>
+        <div class="card"><h2>Journal</h2><p class="sub">Entries the game master wrote to the adventure journal</p><div id="journal" class="list"></div></div>
+      </section>
+
+      <section class="view" id="v-quests">
+        <div class="card"><div class="card-head"><div><h2>Active quests</h2><p class="sub">Click a quest for details</p></div><button class="btn primary sm" data-new="quest">Add quest</button></div><div id="quests-active" class="list"></div></div>
+        <div class="card"><h2>Finished and background quests</h2><p class="sub">Completed, failed or set aside</p><div id="quests-done" class="list"></div></div>
+      </section>
+
+      <section class="view" id="v-npcs">
+        <div class="card"><div class="card-head"><div><h2>Characters</h2><p class="sub">People the game master has met or introduced. Click one for their profile and memories.</p></div><button class="btn primary sm" data-new="npc">Add character</button></div>
+          <div class="grid g-3" id="npcs"></div></div>
+      </section>
+
+      <section class="view" id="v-locations">
+        <div class="card"><div class="card-head"><div><h2>Places</h2><p class="sub">"Here" marks the place the scene is set in</p></div><button class="btn primary sm" data-new="location">Add place</button></div><div id="locations" class="list"></div></div>
+      </section>
+
+      <section class="view" id="v-events">
+        <div class="card"><div class="card-head"><div><h2>Events</h2><p class="sub">Things that happened in the world, most recent first</p></div><button class="btn primary sm" data-new="event">Add event</button></div><div id="events" class="list"></div></div>
+      </section>
+
+      <section class="view" id="v-notes">
+        <div class="card"><div class="card-head"><div><h2>Pending</h2><p class="sub">The game master is reminded of these every turn</p></div><button class="btn primary sm" data-newnote>Add note</button></div><div id="notes-pending" class="list"></div></div>
+        <div class="card"><h2>Resolved</h2><p class="sub">No longer shown to the game master</p><div id="notes-done" class="list"></div></div>
+      </section>
+
+      <section class="view" id="v-memory">
+        <div class="note">Long-term memory is searched by meaning each turn, and the closest matches are given to the game master. Summaries of older turns end up here.</div>
+        <div class="card"><h2>Stored memories</h2><p class="sub">Newest first, up to 100</p><div id="memory" class="list"></div></div>
+      </section>
     </div>
+  </main>
+</div>
 
-    <div id="log-form-modal" class="fixed inset-0 bg-black/90 hidden z-[110] flex justify-center items-center backdrop-blur-sm p-4 fade-in" onclick="closeModal('log-form-modal')">
-        <div class="bg-sidebar w-full max-w-md rounded-2xl shadow-2xl border border-gray-600 flex flex-col overflow-hidden" onclick="event.stopPropagation()">
-            <div class="p-4 border-b border-gray-700 bg-gray-800 flex justify-between items-center">
-                <h2 class="text-xl font-bold text-white">Story Log Entry</h2>
-                <button onclick="closeModal('log-form-modal')" class="text-gray-400 hover:text-white">✕</button>
-            </div>
-            <div class="p-6 space-y-4">
-                <input type="hidden" id="log-id">
-                <div>
-                    <label class="text-xs font-bold text-gray-500 uppercase block mb-1">Note</label>
-                    <textarea id="log-note" class="w-full bg-darkbg border border-gray-700 rounded p-2 text-white text-sm h-24"></textarea>
-                </div>
-                <div>
-                    <label class="text-xs font-bold text-gray-500 uppercase block mb-1">Status</label>
-                    <select id="log-status" class="w-full bg-darkbg border border-gray-700 rounded p-2 text-white text-sm">
-                        <option value="pending">Pending</option>
-                        <option value="resolved">Resolved</option>
-                    </select>
-                </div>
-                <button onclick="submitLogForm()" class="w-full bg-yellow-600 hover:bg-yellow-500 text-white py-2 rounded font-bold shadow-lg transition">Save Entry</button>
-            </div>
-        </div>
+<div class="shade" id="shade"></div>
+<div class="drawer" id="drawer">
+  <div class="drawer-head"><h3 id="d-title"></h3><span id="d-actions" class="actions"></span><button class="btn" id="d-close">Close</button></div>
+  <div class="drawer-body" id="d-body"></div>
+</div>
+
+<dialog id="ent-dialog"><form method="dialog" id="ent-form">
+  <h3 id="ent-title"></h3>
+  <div><label class="f" for="ent-name">Name</label><input type="text" id="ent-name" required></div>
+  <div><label class="f" for="ent-status">Status</label><select id="ent-status"></select></div>
+  <div><label class="f" for="ent-details">Description</label><textarea id="ent-details" rows="4"></textarea></div>
+  <div id="ent-attrs" class="two"></div>
+  <div class="err" id="ent-err"></div>
+  <div class="actions" style="justify-content:flex-end"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" id="ent-save" value="save">Save</button></div>
+</form></dialog>
+
+<dialog id="note-dialog"><form method="dialog" id="note-form">
+  <h3 id="note-title">Game master note</h3>
+  <div><label class="f" for="note-text">Note</label><textarea id="note-text" rows="4" required></textarea></div>
+  <div><label class="f" for="note-status">Status</label><select id="note-status"><option value="pending">Pending</option><option value="resolved">Resolved</option></select></div>
+  <div class="err" id="note-err"></div>
+  <div class="actions" style="justify-content:flex-end"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" value="save">Save</button></div>
+</form></dialog>
+
+<script>
+const threadId = {{ thread_id | tojson }};
+const NAMES = { quest: 'quest', npc: 'character', location: 'place', event: 'event' };
+const STATUSES = {
+  quest: [['active', 'Active'], ['completed', 'Completed'], ['failed', 'Failed'], ['background', 'Background']],
+  npc: [['active', 'In the scene'], ['companion', 'Travels with the player'], ['background', 'Not in the scene'], ['dead', 'Dead']],
+  location: [['active', 'Current location'], ['background', 'Known place']],
+  event: [['active', 'Active'], ['background', 'Past']],
+};
+const FIELDS = {
+  quest: ['issuer', 'rewards', 'trigger'],
+  npc: ['descriptor', 'role', 'faction', 'race', 'gender', 'age', 'location', 'clothing', 'goal', 'appearance', 'personality'],
+  location: ['region'],
+  event: [],
+};
+const LONG = new Set(['appearance', 'personality', 'relationships', 'rewards', 'trigger', 'goal', 'descriptor']);
+const LABELS = { descriptor: 'Described as (while the name is unknown)', goal: 'Wants' };
+const HIDDEN = new Set(['history', 'aliases', 'name_known', 'descriptor', 'relationship', 'relationship_log', 'goal', 'faction']);
+const TIERS = [[-60, 'Hostile'], [-20, 'Unfriendly'], [20, 'Neutral'], [60, 'Friendly'], [90, 'Trusted'], [101, 'Devoted']];
+const relLabel = v => TIERS.find(t => (Number(v) || 0) < t[0])[1];
+const relTag = v => { v = Number(v) || 0; const cls = v <= -20 ? 'bad' : v >= 20 ? 'good' : ''; return `<span class="tag ${cls}">${relLabel(v)} ${v > 0 ? '+' : ''}${v}</span>`; };
+const nameKnown = n => n.attributes?.name_known !== false;
+const present = n => n.status === 'active' || n.status === 'companion';
+let data = null, lastJson = '', view = 'overview', drawerFor = null;
+
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const cap = s => s ? s[0].toUpperCase() + s.slice(1) : s;
+const empty = t => `<div class="empty">${esc(t)}</div>`;
+function when(iso) {
+  if (!iso) return '';
+  const d = new Date(String(iso).endsWith('Z') || /[+-]\d\d:\d\d$/.test(iso) ? iso : iso + 'Z');
+  if (isNaN(d)) return '';
+  const s = (Date.now() - d) / 1000;
+  if (s < 60) return 'just now';
+  if (s < 3600) return Math.floor(s / 60) + ' min ago';
+  if (s < 86400) return Math.floor(s / 3600) + ' h ago';
+  if (s < 86400 * 7) return Math.floor(s / 86400) + ' d ago';
+  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+}
+function statusTag(cat, st) {
+  st = st || 'active';
+  const label = (STATUSES[cat] || []).find(s => s[0] === st)?.[1] || cap(st);
+  const cls = st === 'completed' ? 'good' : st === 'failed' ? 'bad' : st === 'active' ? 'info' : '';
+  return `<span class="tag ${cls}">${esc(label)}</span>`;
+}
+function entityKey(cat) { return { quest: 'quests', npc: 'npcs', location: 'locations', event: 'events' }[cat]; }
+function findEntity(cat, name) { return (data?.[entityKey(cat)] || []).find(e => e.name === name); }
+
+/* ---------- loading ---------- */
+async function load(force) {
+  try {
+    const res = await fetch(`/api/rpg/memory/${encodeURIComponent(threadId)}`);
+    if (res.redirected || res.status === 401) { location.href = '/login'; return; }
+    const json = await res.json();
+    if (!res.ok || json.error) throw new Error(json.error || res.statusText);
+    $('load-error').style.display = 'none';
+    $('sync').textContent = 'Updated ' + new Date().toLocaleTimeString();
+    const raw = JSON.stringify(json);
+    if (!force && raw === lastJson) return;
+    lastJson = raw; data = json;
+    render();
+  } catch (e) {
+    $('sync').textContent = 'Could not refresh';
+    $('load-error').style.display = 'block';
+    $('load-error').textContent = 'Could not load this campaign: ' + e.message;
+  }
+}
+
+function render() {
+  const m = data.meta;
+  document.title = `${m.title} | Campaign inspector`;
+  $('title').textContent = m.title;
+  $('status-tag').innerHTML = m.status === 'active' ? '<span class="tag good">Active</span>' : m.status === 'setup' ? '<span class="tag warn">Being set up</span>' : '<span class="tag">Archived</span>';
+  $('export').href = `/api/rpg/export/${encodeURIComponent(threadId)}`;
+  const activeQuests = data.quests.filter(q => (q.status || 'active') === 'active');
+  const pending = data.story_log.filter(l => l.status === 'pending');
+  $('n-turns').textContent = m.total_turns; $('n-quests').textContent = activeQuests.length || '';
+  $('n-npcs').textContent = data.npcs.length || ''; $('n-locations').textContent = data.locations.length || '';
+  $('n-events').textContent = data.events.length || ''; $('n-notes').textContent = pending.length || '';
+  $('n-memory').textContent = data.memories.length || '';
+  renderOverview(activeQuests, pending);
+  renderStory(); renderQuests(); renderNpcs(); renderLocations(); renderEvents(); renderNotes(); renderMemory();
+  if (drawerFor) { const e = findEntity(drawerFor.cat, drawerFor.name); e ? openEntity(drawerFor.cat, e.name) : closeDrawer(); }
+}
+
+/* ---------- overview ---------- */
+function renderOverview(activeQuests, pending) {
+  const m = data.meta;
+  const tiles = [
+    ['Turns played', m.total_turns, m.last_active ? 'Last turn ' + when(m.last_active) : 'No turns yet'],
+    ['Open quests', activeQuests.length, `${data.quests.length - activeQuests.length} finished or set aside`],
+    ['Characters met', data.npcs.length, `${data.npcs.filter(present).length} in the current scene`],
+    ['Places known', data.locations.length, `${data.events.length} events recorded`],
+  ];
+  $('tiles').innerHTML = tiles.map(t => `<div class="card tile"><div class="label">${t[0]}</div><div class="value num">${esc(t[1])}</div><div class="foot">${esc(t[2])}</div></div>`).join('');
+
+  const env = data.environment || {};
+  const here = data.locations.filter(l => l.status === 'active');
+  const here_npcs = data.npcs.filter(present);
+  $('scene').innerHTML = `<div class="facts">
+      <div><span>Location</span><b>${here.length ? here.map(l => esc(l.name)).join(', ') : '<span class="faint">Not set</span>'}</b></div>
+      <div><span>Time</span><b>${esc(env.time || 'Not set')}</b></div>
+      <div><span>Weather</span><b>${esc(env.weather || 'Not set')}</b></div>
     </div>
+    <div style="margin-top:14px"><span class="muted small">Characters in the scene</span>
+      <div class="chips" style="margin-top:6px">${here_npcs.length ? here_npcs.map(n => `<button class="tag${n.status === 'companion' ? ' info' : ''}" style="cursor:pointer" data-open="npc" data-name="${esc(n.name)}">${esc(n.name)}${n.status === 'companion' ? ' (companion)' : ''}</button>`).join('') : '<span class="faint">Nobody</span>'}</div></div>
+    ${here[0]?.details ? `<p class="muted" style="margin:14px 0 0">${esc(here[0].details)}</p>` : ''}`;
 
-    <script>
-        const threadId = "{{ thread_id }}";
-        let npcDatabase = {};
-        let questDatabase = {};
-        let locationDatabase = {};
-        let eventSource = null;
-        let currentNPCView = null;
+  const started = m.created_at ? new Date(m.created_at + (m.created_at.endsWith('Z') ? '' : 'Z')) : null;
+  $('facts').innerHTML = [
+    ['Player', m.owner], ['Scenario', m.scenario || 'Custom'],
+    ['Mode', m.story_mode ? 'Story mode' : 'Normal'],
+    ['Started', started && !isNaN(started) ? started.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : 'Unknown'],
+    ['Last activity', when(m.last_active) || 'Unknown'],
+    ['Turns in transcript', `${m.turns_in_transcript} of ${m.total_turns}`],
+    ['Long-term memories', data.memories.length], ['Discord thread', m.thread_id],
+  ].map(f => `<div><span>${esc(f[0])}</span><b>${esc(f[1])}</b></div>`).join('');
 
-        function switchTab(tabId) {
-            document.querySelectorAll('.nav-item').forEach(el => {
-                el.className = "nav-item w-full text-left px-4 py-3 rounded-lg flex items-center gap-3 text-gray-400 hover:bg-gray-800 hover:text-gray-200 text-sm font-bold transition-all";
-            });
-            const btn = document.getElementById(`nav-${tabId}`);
-            if(tabId === 'logs') btn.className = "nav-item active w-full text-left px-4 py-3 rounded-lg flex items-center gap-3 bg-green-900/30 text-green-400 border border-green-600/50 text-sm font-mono font-bold shadow-md transition-all";
-            else btn.className = "nav-item active w-full text-left px-4 py-3 rounded-lg flex items-center gap-3 bg-discord text-white text-sm font-bold shadow-md transition-all";
-            
-            document.querySelectorAll('.tab-view').forEach(el => el.classList.add('hidden'));
-            document.getElementById(`view-${tabId}`).classList.remove('hidden');
-            if(tabId === 'logs') initLiveStream();
-        }
+  $('party').innerHTML = data.players.length ? data.players.map(sheet).join('<hr style="border:0;border-top:1px solid var(--grid);margin:18px 0">') : empty('No character yet. The campaign is still being set up.');
 
-        function closeModal(id) { document.getElementById(id).classList.add('hidden'); }
+  $('ov-quests').innerHTML = activeQuests.length ? `<div class="list">${activeQuests.slice(0, 5).map(q => `<div class="row" style="cursor:pointer" data-open="quest" data-name="${esc(q.name)}"><div class="body"><b>${esc(q.name)}</b><div class="muted small clamp">${esc(q.details)}</div></div><span class="meta">${when(q.last_updated)}</span></div>`).join('')}</div>` : empty('No open quests');
+  $('ov-notes').innerHTML = pending.length ? `<div class="list">${pending.slice(0, 5).map(l => `<div class="row"><div class="body">${esc(l.note)}</div><span class="meta">${when(l.timestamp)}</span></div>`).join('')}</div>` : empty('Nothing pending');
+  $('lore').textContent = m.lore || 'No lore recorded.';
+}
 
-        function initLiveStream() {
-            if (eventSource) return;
-            const container = document.getElementById('terminal-output');
-            eventSource = new EventSource(`/rpg/inspect/${threadId}/stream`);
-            eventSource.onmessage = function(event) {
-                const log = JSON.parse(event.data);
-                const div = document.createElement('div');
-                let levelColor = "text-gray-500", msgColor = "text-gray-300", prefix = "INFO", typeClass = "border-l-2 border-transparent hover:border-gray-600";
-                if (log.level === 'warn') { levelColor = "text-yellow-500"; msgColor = "text-yellow-100"; prefix = "WARN"; }
-                if (log.level === 'error') { levelColor = "text-red-500 font-bold"; msgColor = "text-red-300"; prefix = "ERR "; typeClass = "system-alert"; }
-                if (log.level === 'system') { levelColor = "text-blue-400"; msgColor = "text-blue-200"; prefix = "SYS "; }
-                if (log.level === 'ai') { levelColor = "text-purple-400 font-bold"; msgColor = "text-purple-200"; prefix = "AI  "; }
-                if (log.level === 'thought_process') { levelColor = "text-indigo-400 font-bold"; msgColor = "text-indigo-200"; prefix = "THINK"; typeClass = "thought-bubble"; }
-                if (log.message && log.message.includes('TOOL')) { levelColor = "text-amber-400 font-bold"; msgColor = "text-amber-200"; prefix = "TOOL "; typeClass = "tool-use"; }
-                div.className = `log-entry flex gap-3 px-2 py-0.5 cursor-pointer rounded transition-colors ${typeClass} fade-in mb-1`;
-                div.innerHTML = `<span class="text-gray-600 shrink-0 font-mono">[${log.timestamp}]</span><span class="${levelColor} shrink-0 font-mono font-bold w-12 text-right">${prefix}</span><span class="${msgColor} font-mono truncate">${log.message}</span>`;
-                div.onclick = () => {
-                    document.getElementById('json-viewer').innerText = JSON.stringify(log.details || {}, null, 2);
-                    document.querySelectorAll('.log-entry').forEach(e => e.classList.remove('bg-white/5'));
-                    div.classList.add('bg-white/5');
-                };
-                container.appendChild(div); container.scrollTop = container.scrollHeight;
-            };
-        }
+function meter(label, v, max, color) {
+  v = Number(v) || 0; max = Number(max) || 0;
+  const pct = max > 0 ? Math.max(0, Math.min(100, v / max * 100)) : 0;
+  return `<div class="meter"><div class="lbl"><span>${label}</span><span class="num">${v} / ${max}</span></div><div class="track"><div class="fill" style="width:${pct}%;background:${color}"></div></div></div>`;
+}
+function sheet(p) {
+  const stats = p.stats || {};
+  const gear = [...(p.starting_gear || []), ...(p.inventory || [])];
+  const facts = [['Class', p.class], ['Race', p.race], ['Age', p.age], ['Pronouns', p.pronouns], ['Alignment', p.alignment]].filter(f => f[1]);
+  const text = [['Appearance', p.appearance], ['Personality', p.personality], ['Backstory', p.backstory]].filter(f => f[1]);
+  return `<div class="grid g-2" style="gap:24px">
+    <div>
+      <div style="font-size:18px;font-weight:650">${esc(p.name || 'Unnamed')}</div>
+      <div class="facts" style="margin-top:8px">${facts.map(f => `<div><span>${esc(f[0])}</span><b>${esc(f[1])}</b></div>`).join('')}</div>
+      ${meter('Health', p.hp, p.max_hp, 'var(--good)')}
+      ${meter('Mana', p.mp, p.max_mp, 'var(--series-1)')}
+      ${Object.keys(stats).length ? `<div class="stats">${Object.entries(stats).map(([k, v]) => `<div><span>${esc(k)}</span><b class="num">${esc(v)}</b></div>`).join('')}</div>` : ''}
+      ${p.skills?.length ? `<div style="margin-top:12px"><span class="muted small">Skills</span><div class="chips" style="margin-top:4px">${p.skills.map(s => `<span class="tag">${esc(s)}</span>`).join('')}</div></div>` : ''}
+    </div>
+    <div style="display:flex;flex-direction:column;gap:12px">
+      ${text.map(t => `<div><span class="muted small">${t[0]}</span><div>${esc(t[1])}</div></div>`).join('')}
+      <div><span class="muted small">Items</span>${gear.length ? `<div class="list">${gear.map(g => `<div class="row" style="padding:6px 0"><div class="body"><b>${esc(g.name || g)}</b>${g.description ? `<div class="muted small">${esc(g.description)}</div>` : ''}</div></div>`).join('')}</div>` : '<div class="faint">No items</div>'}</div>
+    </div></div>`;
+}
 
-        async function loadData() {
-            try {
-                const res = await fetch(`/api/rpg/memory/${threadId}`);
-                const data = await res.json();
-                if (data.error) { document.getElementById('connection-status').innerHTML = `<span class="text-red-400">Disconnected</span>`; return; }
-                document.getElementById('connection-status').innerHTML = `<span class="w-2 h-2 rounded-full bg-green-500"></span> <span class="text-green-400">Online</span>`;
-                document.getElementById('export-btn').href = `/api/rpg/export/${threadId}`;
-                document.getElementById('meta-title').innerText = data.meta.title || "Untitled Adventure";
-                document.getElementById('stat-turns').innerText = data.meta.turn_count;
-                document.getElementById('stat-npcs').innerText = data.npcs.length;
-                document.getElementById('stat-quests').innerText = data.quests.filter(q => q.status === 'active').length;
-                document.getElementById('stat-locs').innerText = data.locations.length;
-                
-                const env = data.environment || {};
-                document.getElementById('sidebar-meta').innerHTML = `<div class="flex justify-between"><span>Host</span> <span class="text-white">${data.meta.owner}</span></div><div class="flex justify-between"><span>Scenario</span> <span class="text-white truncate w-24 text-right">${data.meta.scenario}</span></div><div class="border-t border-gray-700 my-2"></div><div class="flex justify-between text-yellow-500 font-bold"><span>Story Time</span> <span>${env.time || 'Day'}</span></div><div class="flex justify-between text-blue-400"><span>Weather</span> <span>${env.weather || 'Clear'}</span></div>`;
+/* ---------- story ---------- */
+function renderStory() {
+  const m = data.meta, turns = [...data.turns].reverse();
+  const hidden = m.total_turns - m.turns_in_transcript;
+  $('story-note').textContent = hidden > 0
+    ? `Showing the latest ${turns.length} turns. ${hidden} older turns were summarised into long-term memory to keep each request small.`
+    : `Showing all ${turns.length} turns.`;
+  $('turns').innerHTML = turns.length ? turns.map(t => `<div class="turn">
+      <div class="no">Turn ${esc(t.turn_id ?? '')}<br>${when(t.timestamp)}</div>
+      <div><div class="player"><div class="who">${esc(t.user_name || 'Player')}</div><div class="prose">${esc(t.input)}</div></div>
+      <div class="gm"><div class="who">Game master</div><div class="prose">${esc(t.output)}</div></div></div></div>`).join('') : empty('No turns yet');
+  const j = [...data.journal].reverse();
+  $('journal').innerHTML = j.length ? j.map(e => `<div class="row"><div class="body prose">${esc(e.text || e.entry || e)}</div><span class="meta">${when(e.timestamp)}</span></div>`).join('') : empty('The journal is empty');
+}
 
-                renderLogList(data.story_log || []);
-                document.getElementById('overview-party').innerHTML = Object.values(data.players).map(p => `<div class="flex items-center justify-between bg-black/30 p-3 rounded-lg border border-gray-700"><div class="flex items-center gap-3"><div class="w-10 h-10 rounded-full bg-indigo-600 flex items-center justify-center font-bold text-white shadow-md">${p.name.substring(0,2).toUpperCase()}</div><div><div class="font-bold text-sm text-white">${p.name}</div><div class="text-[10px] text-gray-500 uppercase tracking-wide">${p.class}</div></div></div><div class="text-right text-xs space-y-1"><div class="text-green-400 bg-green-900/20 px-2 py-0.5 rounded">HP ${p.hp}/${p.max_hp}</div><div class="text-blue-400 bg-blue-900/20 px-2 py-0.5 rounded">MP ${p.mp}/${p.max_mp}</div></div></div>`).join('');
-                const topQuests = data.quests.filter(q => q.status === 'active').slice(0, 3);
-                document.getElementById('overview-quests').innerHTML = topQuests.map(q => `<div class="group flex items-center gap-3 cursor-pointer hover:bg-white/5 p-2 rounded-lg transition" onclick="switchTab('quests')"><div class="w-1 h-8 bg-orange-500 rounded-full group-hover:h-10 transition-all"></div><div class="overflow-hidden"><div class="text-sm font-bold text-gray-200 truncate group-hover:text-orange-400">${q.name}</div><div class="text-xs text-gray-500 truncate">${q.details}</div></div></div>`).join('') || '<div class="text-gray-600 text-sm italic py-2">No active quests.</div>';
+/* ---------- entities ---------- */
+function entityRow(cat, e, extra = '') {
+  return `<div class="row" style="cursor:pointer" data-open="${cat}" data-name="${esc(e.name)}">
+    <div class="body"><b>${esc(e.name)}</b> ${extra}<div class="muted small clamp">${esc(e.details || 'No description')}</div></div>
+    <span class="meta">${when(e.last_updated)}</span></div>`;
+}
+function renderQuests() {
+  const a = data.quests.filter(q => (q.status || 'active') === 'active'), d = data.quests.filter(q => (q.status || 'active') !== 'active');
+  $('quests-active').innerHTML = a.length ? a.map(q => entityRow('quest', q, q.attributes.issuer ? `<span class="faint small">from ${esc(q.attributes.issuer)}</span>` : '')).join('') : empty('No active quests');
+  $('quests-done').innerHTML = d.length ? d.map(q => entityRow('quest', q, statusTag('quest', q.status))).join('') : empty('None yet');
+}
+function renderNpcs() {
+  const rank = n => ({ companion: 3, active: 2, background: 1 }[n.status] || 0);
+  const list = [...data.npcs].sort((a, b) => rank(b) - rank(a));
+  $('npcs').innerHTML = list.length ? list.map(n => {
+    const a = n.attributes, dead = String(a.state || '').toLowerCase() === 'dead';
+    const line = [a.role, a.race, a.age ? 'age ' + a.age : ''].filter(Boolean).join(' · ');
+    return `<div class="card click" style="background:var(--surface-2)" data-open="npc" data-name="${esc(n.name)}">
+      <div class="card-head"><div><b>${esc(n.name)}</b><div class="muted small">${esc(line || 'No details')}</div></div>
+      ${dead || n.status === 'dead' ? '<span class="tag bad">Dead</span>' : n.status === 'companion' ? '<span class="tag info">Companion</span>' : n.status === 'active' ? '<span class="tag info">In the scene</span>' : ''}</div>
+      ${nameKnown(n) ? '' : `<div class="small" style="margin-top:6px;color:var(--warning)">Player knows them as "${esc(a.descriptor || 'an unnamed stranger')}"</div>`}
+      <div class="muted small clamp" style="margin-top:8px">${esc(n.details || a.personality || '')}</div>
+      <div class="small" style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">${relTag(a.relationship)}<span class="faint">${(a.history || []).length} memories${a.faction ? ' · ' + esc(a.faction) : ''}</span></div></div>`;
+  }).join('') : empty('No characters yet');
+}
+function renderLocations() {
+  const list = [...data.locations].sort((a, b) => (b.status === 'active') - (a.status === 'active'));
+  $('locations').innerHTML = list.length ? list.map(l => entityRow('location', l, (l.status === 'active' ? '<span class="tag info">Here</span> ' : '') + (l.attributes.region ? `<span class="faint small">${esc(l.attributes.region)}</span>` : ''))).join('') : empty('No places yet');
+}
+function renderEvents() {
+  $('events').innerHTML = data.events.length ? data.events.map(e => entityRow('event', e)).join('') : empty('No events yet');
+}
+function renderNotes() {
+  const row = l => `<div class="row"><div class="body"><div class="prose">${esc(l.note)}</div></div><span class="meta">${when(l.timestamp)}</span>
+    <span class="actions"><button class="btn sm" data-editnote="${esc(l.id)}">Edit</button>${l.status === 'pending' ? `<button class="btn sm" data-resolve="${esc(l.id)}">Resolve</button>` : ''}<button class="btn sm danger" data-delnote="${esc(l.id)}">Delete</button></span></div>`;
+  const p = data.story_log.filter(l => l.status === 'pending'), r = data.story_log.filter(l => l.status !== 'pending');
+  $('notes-pending').innerHTML = p.length ? p.map(row).join('') : empty('Nothing pending');
+  $('notes-done').innerHTML = r.length ? r.map(row).join('') : empty('Nothing resolved yet');
+}
+function renderMemory() {
+  const kind = k => ({ archived_history: 'Turn summary', historical_sync: 'Imported history' }[k] || cap(String(k).replace(/_/g, ' ')));
+  $('memory').innerHTML = data.memories.length ? data.memories.map(m => `<div class="row"><div class="body">
+      <div><span class="tag">${esc(kind(m.kind))}</span>${m.max_turn_id != null ? ` <span class="faint small">up to turn ${esc(m.max_turn_id)}</span>` : ''}</div>
+      <div class="prose" style="margin-top:6px">${esc(m.text.replace(/^\[Chronicle Summary \(Turns [^)]*\)\]:\s*/, ''))}</div></div>
+      <span class="meta">${when(m.timestamp)}</span></div>`).join('') : empty('Nothing stored yet. Summaries appear once the campaign passes 40 turns.');
+}
 
-                questDatabase = {}; data.quests.forEach(q => questDatabase[q.name] = q);
-                renderQuestList('container-quests-active', data.quests.filter(q => q.status === 'active'), 'orange');
-                renderQuestList('container-quests-completed', data.quests.filter(q => q.status !== 'active'), 'green');
-                npcDatabase = {}; data.npcs.forEach(n => npcDatabase[n.name] = n);
-                renderNPCGrid('container-npcs', data.npcs, 'blue');
-                locationDatabase = {}; data.locations.forEach(l => locationDatabase[l.name] = l);
-                renderGrid('container-locations', data.locations, 'emerald', 'location');
-                renderEventList('container-events', data.events);
-            } catch (e) { console.error(e); }
-        }
+/* ---------- drawer ---------- */
+function openEntity(cat, name) {
+  const e = findEntity(cat, name); if (!e) return;
+  drawerFor = { cat, name };
+  const a = e.attributes || {};
+  $('d-title').textContent = e.name;
+  $('d-actions').innerHTML = `${statusTag(cat, e.status)}<button class="btn sm" data-edit="${cat}" data-name="${esc(e.name)}">Edit</button><button class="btn sm danger" data-del="${cat}" data-name="${esc(e.name)}">Delete</button>`;
+  const known = FIELDS[cat].filter(k => a[k] && !(cat === 'npc' && HIDDEN.has(k)));
+  const others = Object.keys(a).filter(k => !FIELDS[cat].includes(k) && !HIDDEN.has(k) && a[k] !== '' && a[k] != null);
+  const fmt = v => typeof v === 'object' ? JSON.stringify(v) : v;
+  let html = `<div class="card"><h2>Description</h2><div class="prose" style="margin-top:6px">${esc(e.details || 'No description')}</div></div>`;
+  if (known.length || others.length) html += `<div class="card"><h2>Details</h2><div class="facts" style="margin-top:10px">${[...known, ...others].map(k => `<div${LONG.has(k) ? ' style="grid-column:1/-1"' : ''}><span>${esc(cap(k.replace(/_/g, ' ')))}</span><b style="font-weight:400">${esc(fmt(a[k]))}</b></div>`).join('')}</div></div>`;
+  if (cat === 'npc') {
+    const rel = Number(a.relationship) || 0, log = [...(a.relationship_log || [])].reverse();
+    const half = Math.abs(rel) / 2;
+    html = `<div class="card"><h2>Identity</h2><div class="facts" style="margin-top:10px">
+        <div><span>Player knows their name</span><b>${nameKnown(e) ? 'Yes' : 'Not yet'}</b></div>
+        ${nameKnown(e) ? '' : `<div><span>Player calls them</span><b>${esc(a.descriptor || 'an unnamed stranger')}</b></div>`}
+        <div><span>Faction</span><b>${esc(a.faction || 'None')}</b></div>
+        <div style="grid-column:1/-1"><span>Also called</span><b style="font-weight:400">${(a.aliases || []).length ? a.aliases.map(esc).join(', ') : 'No other names'}</b></div>
+        ${a.goal ? `<div style="grid-column:1/-1"><span>Wants</span><b style="font-weight:400">${esc(a.goal)}</b></div>` : ''}
+      </div></div>
+      <div class="card"><h2>Feelings toward the player</h2><p class="sub">-100 hostile to +100 devoted. The Scribe changes this after each scene.</p>
+        <div style="display:flex;justify-content:space-between;align-items:center"><b>${relLabel(rel)}</b><span class="num">${rel > 0 ? '+' : ''}${rel}</span></div>
+        <div style="position:relative;height:8px;background:var(--surface-2);border-radius:4px;margin:8px 0 4px">
+          <div style="position:absolute;top:0;bottom:0;${rel >= 0 ? `left:50%;width:${half}%;background:var(--series-1);border-radius:0 4px 4px 0` : `right:50%;width:${half}%;background:var(--series-2);border-radius:4px 0 0 4px`}"></div>
+          <div style="position:absolute;left:50%;top:-3px;bottom:-3px;width:1px;background:var(--axis)"></div></div>
+        <div class="faint small" style="display:flex;justify-content:space-between"><span>Hostile</span><span>Neutral</span><span>Devoted</span></div>
+        <div class="list" style="margin-top:8px">${log.length ? log.map(l => `<div class="row"><span class="num" style="width:36px;flex:none;color:${l.change >= 0 ? 'var(--good-text)' : '#ff8a8a'}">${l.change > 0 ? '+' : ''}${esc(l.change)}</span><div class="body">${esc(l.reason || 'No reason given')}</div><span class="meta">${when(l.timestamp)}</span></div>`).join('') : empty('No changes yet')}</div>
+      </div>` + html;
+    const others = data.npcs.filter(n => n.name !== e.name);
+    if (others.length) html += `<div class="card"><h2>Same person as another entry?</h2><p class="sub">Fold a duplicate into ${esc(e.name)}. Its memories, names and feelings are kept.</p>
+      <div style="display:flex;gap:8px"><select id="merge-pick">${others.map(n => `<option value="${esc(n.name)}">${esc(n.name)}</option>`).join('')}</select><button class="btn" data-merge="${esc(e.name)}">Merge</button></div></div>`;
+    const hist = [...(a.history || [])].reverse();
+    html += `<div class="card"><h2>Memories</h2><p class="sub">What this character remembers. The game master adds these as the story goes.</p>
+      <div style="display:flex;gap:8px"><input type="text" id="mem-text" placeholder="Something this character should remember"><button class="btn primary" data-addmem>Add</button></div>
+      <div class="list" style="margin-top:8px">${hist.length ? hist.map(h => `<div class="row"><div class="body">${h.type ? `<span class="tag">${esc(cap(h.type))}</span> ` : ''}${esc(h.text)}</div><span class="meta">${when(h.timestamp)}</span><button class="btn sm danger" data-delmem="${esc(h.id || h.text)}">Delete</button></div>`).join('') : empty('No memories yet')}</div></div>`;
+  }
+  html += `<div class="faint small">Last updated ${when(e.last_updated) || 'unknown'}</div>`;
+  $('d-body').innerHTML = html;
+  $('drawer').classList.add('on'); $('shade').classList.add('on');
+}
+function closeDrawer() { drawerFor = null; $('drawer').classList.remove('on'); $('shade').classList.remove('on'); }
 
-        function renderLogList(logs) {
-             const pending = logs.filter(l => l.status === 'pending');
-             document.getElementById('container-story-pending').innerHTML = pending.length ? pending.map(item => `<div class="flex items-start gap-4 bg-card p-4 rounded-xl border border-gray-700 shadow-md group relative"><div class="absolute top-2 right-2 flex"><button onclick="openLogForm('${item.id}', '${item.note.replace(/'/g, "\\'")}', '${item.status}')" class="edit-btn">EDIT</button><button onclick="deleteLog('${item.id}')" class="delete-btn">DEL</button></div><div class="mt-1 text-2xl animate-pulse">📌</div><div class="flex-1"><h4 class="font-bold text-yellow-400 text-sm uppercase tracking-wide">Action Required</h4><p class="text-gray-200 mt-1 leading-relaxed">${item.note}</p><div class="text-[10px] text-gray-500 font-mono mt-2 bg-black/20 inline-block px-2 py-0.5 rounded">ID: ${item.id}</div></div></div>`).join('') : `<div class="p-8 text-center border-2 border-dashed border-gray-800 rounded-xl text-gray-600">No pending directives.</div>`;
-             
-             const resolved = logs.filter(l => l.status !== 'pending');
-             document.getElementById('container-story-resolved').innerHTML = resolved.length ? resolved.map(item => `<div class="flex items-start gap-3 opacity-60 hover:opacity-100 transition p-3 rounded border border-transparent hover:border-gray-700 hover:bg-white/5 group relative"><div class="absolute top-2 right-2 flex"><button onclick="openLogForm('${item.id}', '${item.note.replace(/'/g, "\\'")}', '${item.status}')" class="edit-btn">EDIT</button><button onclick="deleteLog('${item.id}')" class="delete-btn">DEL</button></div><div class="mt-0.5 text-green-500 text-sm">✅</div><div><p class="text-gray-400 text-sm line-through decoration-gray-600 decoration-2">${item.note}</p><div class="text-[10px] text-gray-600 font-mono mt-0.5">${item.timestamp ? item.timestamp.split('T')[0] : ''}</div></div></div>`).join('') : `<div class="text-center text-gray-600 text-xs italic py-4">History is clear.</div>`;
-        }
+/* ---------- saving ---------- */
+async function post(url, body) {
+  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ thread_id: threadId, ...body }) });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json.error) throw new Error(json.error || res.statusText);
+  return json;
+}
+async function saveEntity(cat, originalName, entity) {
+  await post('/api/rpg/manage/entity', { category: cat, action: originalName ? 'edit' : 'add', original_name: originalName || null, data: entity });
+  await load(true);
+}
 
-        function renderQuestList(id, items, color) {
-            const el = document.getElementById(id);
-            if (!items.length) { el.innerHTML = `<div class="p-6 text-center border-2 border-dashed border-gray-800 rounded-xl text-gray-600 text-sm">Nothing to report.</div>`; return; }
-            el.innerHTML = items.map(item => `<div class="bg-card p-5 rounded-xl border border-gray-700 hover:border-${color}-500/50 transition group shadow-sm relative"><div class="absolute top-4 right-4 flex"><button onclick="openEntityForm('quest', '${item.name}')" class="edit-btn">EDIT</button><button onclick="deleteEntity('quest', '${item.name}')" class="delete-btn">DEL</button></div><div class="flex justify-between items-start mb-2" onclick="openQuestModal('${item.name}')"><h4 class="font-bold text-gray-100 text-lg group-hover:text-${color}-400 transition cursor-pointer">${item.name}</h4><span class="text-xs font-mono text-gray-600">${item.last_updated ? item.last_updated.split('T')[0] : ''}</span></div><div class="text-gray-400 text-sm line-clamp-2">${item.details}</div></div>`).join('');
-        }
+let editing = null;
+function openEntityForm(cat, name) {
+  const e = name ? findEntity(cat, name) : null;
+  editing = { cat, name: e?.name || null, attrs: { ...(e?.attributes || {}) } };
+  $('ent-title').textContent = e ? `Edit ${NAMES[cat]}` : `Add ${NAMES[cat]}`;
+  $('ent-name').value = e?.name || '';
+  $('ent-status').innerHTML = STATUSES[cat].map(s => `<option value="${s[0]}">${s[1]}</option>`).join('');
+  $('ent-status').value = e?.status || (cat === 'quest' ? 'active' : 'background');
+  $('ent-details').value = e?.details || '';
+  $('ent-attrs').innerHTML = FIELDS[cat].map(k => {
+    const v = editing.attrs[k] ?? (k === 'trigger' ? editing.attrs.completion_condition : '') ?? '';
+    const id = 'attr-' + k;
+    return `<div${LONG.has(k) ? ' style="grid-column:1/-1"' : ''}><label class="f" for="${id}">${esc(LABELS[k] || cap(k))}</label>${LONG.has(k)
+      ? `<textarea id="${id}" data-key="${k}" rows="2">${esc(v)}</textarea>` : `<input type="text" id="${id}" data-key="${k}" value="${esc(v)}">`}</div>`;
+  }).join('') + (cat === 'npc' ? `
+    <div style="grid-column:1/-1"><label class="f" for="attr-aliases">Also called (comma separated)</label><input type="text" id="attr-aliases" value="${esc((editing.attrs.aliases || []).join(', '))}"></div>
+    <div><label class="f" for="attr-rel">Feelings toward the player (-100 to 100)</label><input type="text" inputmode="numeric" id="attr-rel" value="${esc(editing.attrs.relationship ?? 0)}"></div>
+    <div><label class="f" for="attr-known">Player knows their name</label><select id="attr-known"><option value="1">Yes</option><option value="0">Not yet</option></select></div>` : '');
+  if (cat === 'npc') $('attr-known').value = editing.attrs.name_known === false ? '0' : '1';
+  $('ent-err').textContent = '';
+  $('ent-dialog').showModal();
+}
+$('ent-form').addEventListener('submit', async ev => {
+  if (ev.submitter?.value !== 'save') return;
+  ev.preventDefault();
+  const attrs = { ...editing.attrs };  // keep fields the form does not show (memories, conditions)
+  document.querySelectorAll('#ent-attrs [data-key]').forEach(el => { const v = el.value.trim(); if (v) attrs[el.dataset.key] = v; else delete attrs[el.dataset.key]; });
+  if (editing.cat === 'npc') {
+    attrs.aliases = $('attr-aliases').value.split(',').map(x => x.trim()).filter(Boolean);
+    const rel = Math.round(Number($('attr-rel').value));
+    if (!Number.isFinite(rel) || rel < -100 || rel > 100) { $('ent-err').textContent = 'Feelings must be a number from -100 to 100.'; return; }
+    if (rel !== (Number(editing.attrs.relationship) || 0)) {
+      attrs.relationship_log = [...(attrs.relationship_log || []), { change: rel - (Number(editing.attrs.relationship) || 0), value: rel, reason: 'Set by hand in the inspector', timestamp: new Date().toISOString() }].slice(-20);
+    }
+    attrs.relationship = rel;
+    attrs.name_known = $('attr-known').value === '1';
+  }
+  const name = $('ent-name').value.trim();
+  try {
+    await saveEntity(editing.cat, editing.name, { name, details: $('ent-details').value.trim(), status: $('ent-status').value, attributes: attrs });
+    if (drawerFor && drawerFor.name === editing.name) drawerFor.name = name;
+    $('ent-dialog').close(); if (drawerFor) openEntity(drawerFor.cat, drawerFor.name);
+  } catch (e) { $('ent-err').textContent = 'Could not save: ' + e.message; }
+});
 
-        function renderEventList(id, items) {
-             const el = document.getElementById(id);
-             if (!items.length) { el.innerHTML = `<div class="p-6 text-center text-gray-600 text-sm italic">Timeline empty.</div>`; return; }
-             el.innerHTML = items.map(item => `<div class="relative pl-6 pb-6 border-l-2 border-gray-700 last:border-0 last:pb-0"><div class="absolute -left-[9px] top-0 w-4 h-4 rounded-full bg-gray-800 border-2 border-yellow-500"></div><div class="bg-card p-4 rounded-lg border border-gray-700 shadow-sm group relative"><div class="absolute top-2 right-2 flex"><button onclick="deleteEntity('event', '${item.name}')" class="delete-btn">DEL</button></div><h4 class="font-bold text-yellow-400 text-sm mb-1">${item.name}</h4><p class="text-gray-400 text-xs leading-relaxed">${item.details}</p></div></div>`).join('');
-        }
+let noteId = null;
+function openNoteForm(id) {
+  const l = id ? data.story_log.find(x => x.id === id) : null;
+  noteId = l?.id || null;
+  $('note-title').textContent = l ? 'Edit note' : 'Add note';
+  $('note-text').value = l?.note || ''; $('note-status').value = l?.status === 'resolved' ? 'resolved' : 'pending';
+  $('note-err').textContent = ''; $('note-dialog').showModal();
+}
+$('note-form').addEventListener('submit', async ev => {
+  if (ev.submitter?.value !== 'save') return;
+  ev.preventDefault();
+  try {
+    await post('/api/rpg/manage/log', { action: noteId ? 'edit' : 'add', log_id: noteId, note: $('note-text').value.trim(), status: $('note-status').value });
+    $('note-dialog').close(); await load(true);
+  } catch (e) { $('note-err').textContent = 'Could not save: ' + e.message; }
+});
 
-        function renderNPCGrid(id, items, color) {
-            const el = document.getElementById(id);
-            if (!items.length) { el.innerHTML = `<div class="col-span-full p-8 text-center border-2 border-dashed border-gray-800 rounded-xl text-gray-600">No data found.</div>`; return; }
-            el.innerHTML = items.map(item => {
-                const state = item.attributes?.state || "Alive";
-                const stateColor = state.toLowerCase() === 'dead' ? 'text-red-500' : 'text-green-400';
-                return `<div onclick="openNPCModal('${item.name}')" class="bg-card p-5 rounded-xl border border-gray-700 hover:-translate-y-1 hover:shadow-xl hover:border-${color}-500/50 transition cursor-pointer relative overflow-hidden group"><div class="absolute top-0 right-0 w-20 h-20 bg-${color}-500/5 rounded-full blur-xl group-hover:bg-${color}-500/10 transition"></div><div class="flex justify-between items-start mb-2"><h4 class="font-bold text-white text-lg truncate pr-2">${item.name}</h4><span class="text-[10px] uppercase font-bold bg-black/40 px-2 py-0.5 rounded border border-gray-700/50 ${stateColor}">${state}</span></div><div class="text-${color}-300 text-xs mb-3 italic truncate">${item.attributes?.race || 'Unknown'} | ${item.attributes?.role || 'Character'}</div><div class="text-gray-400 text-sm line-clamp-2">${item.details}</div><div class="mt-4 pt-3 border-t border-gray-700/50 flex justify-between items-center opacity-50 group-hover:opacity-100 transition"><span class="text-[10px] font-bold text-${color}-400 uppercase tracking-wider">Inspect Profile</span><span>→</span></div></div>`;
-            }).join('');
-        }
+async function changeMemories(fn) {
+  const e = findEntity('npc', drawerFor.name); if (!e) return;
+  const attrs = { ...e.attributes, history: fn([...(e.attributes.history || [])]) };
+  try { await saveEntity('npc', e.name, { name: e.name, details: e.details, status: e.status, attributes: attrs }); }
+  catch (err) { alert('Could not save: ' + err.message); }
+}
 
-        function renderGrid(id, items, color, type) {
-             const el = document.getElementById(id);
-             if (!items.length) { el.innerHTML = `<div class="col-span-full p-8 text-center border-2 border-dashed border-gray-800 rounded-xl text-gray-600">No data.</div>`; return; }
-             el.innerHTML = items.map(item => `<div class="bg-card p-5 rounded-xl border border-gray-700 hover:border-${color}-500/50 transition group relative"><div class="absolute top-4 right-4 flex"><button onclick="openEntityForm('${type}', '${item.name}')" class="edit-btn">EDIT</button><button onclick="deleteEntity('${type}', '${item.name}')" class="delete-btn">DEL</button></div><h4 class="font-bold text-white text-lg mb-2 flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-${color}-500"></span> ${item.name}</h4><p class="text-gray-400 text-sm h-20 overflow-y-auto custom-scrollbar">${item.details}</p></div>`).join('');
-        }
+/* ---------- events ---------- */
+function show(v) {
+  view = v;
+  document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('active', b.dataset.view === v));
+  document.querySelectorAll('.view').forEach(s => s.classList.toggle('on', s.id === 'v-' + v));
+  closeDrawer(); window.scrollTo(0, 0);
+  if (location.hash.slice(1) !== v) history.replaceState(null, '', '#' + v);
+}
+document.addEventListener('click', async ev => {
+  const t = ev.target.closest('[data-view],[data-go],[data-open],[data-new],[data-newnote],[data-edit],[data-del],[data-merge],[data-editnote],[data-delnote],[data-resolve],[data-addmem],[data-delmem]');
+  if (!t) return;
+  const d = t.dataset;
+  if (d.view) show(d.view);
+  else if (d.go) show(d.go);
+  else if (d.open) openEntity(d.open, d.name);
+  else if (d.new) openEntityForm(d.new);
+  else if ('newnote' in d) openNoteForm();
+  else if (d.edit) openEntityForm(d.edit, d.name);
+  else if (d.del) {
+    if (!confirm(`Delete the ${NAMES[d.del]} "${d.name}"? The game master will forget it.`)) return;
+    try { await post('/api/rpg/manage/entity', { category: d.del, action: 'delete', original_name: d.name }); closeDrawer(); await load(true); }
+    catch (e) { alert('Could not delete: ' + e.message); }
+  }
+  else if (d.merge) {
+    const dup = $('merge-pick').value;
+    if (!confirm(`Merge "${dup}" into "${d.merge}"? "${dup}" becomes another name for ${d.merge}.`)) return;
+    try { await post('/api/rpg/manage/entity', { category: 'npc', action: 'merge', original_name: dup, data: { name: d.merge } }); await load(true); }
+    catch (e) { alert('Could not merge: ' + e.message); }
+  }
+  else if (d.editnote) openNoteForm(d.editnote);
+  else if (d.resolve) {
+    const l = data.story_log.find(x => x.id === d.resolve);
+    try { await post('/api/rpg/manage/log', { action: 'edit', log_id: l.id, note: l.note, status: 'resolved' }); await load(true); } catch (e) { alert('Could not save: ' + e.message); }
+  }
+  else if (d.delnote) {
+    if (!confirm('Delete this note?')) return;
+    try { await post('/api/rpg/manage/log', { action: 'delete', log_id: d.delnote }); await load(true); } catch (e) { alert('Could not delete: ' + e.message); }
+  }
+  else if ('addmem' in d) {
+    const text = $('mem-text').value.trim(); if (!text) return;
+    await changeMemories(h => [...h, { id: Math.random().toString(16).slice(2, 10), text, timestamp: new Date().toISOString() }]);
+  }
+  else if (d.delmem) {
+    if (!confirm('Delete this memory?')) return;
+    await changeMemories(h => h.filter(x => (x.id || x.text) !== d.delmem));
+  }
+});
+document.addEventListener('keydown', ev => {
+  if (ev.key === 'Enter' && ev.target.id === 'mem-text') { ev.preventDefault(); document.querySelector('[data-addmem]')?.click(); }
+  if (ev.key === 'Escape' && $('drawer').classList.contains('on') && !document.querySelector('dialog[open]')) closeDrawer();
+});
+$('d-close').onclick = closeDrawer; $('shade').onclick = closeDrawer;
+addEventListener('hashchange', () => { const v = location.hash.slice(1); if ($('v-' + v) && v !== view) show(v); });
 
-        function openEntityForm(category, name=null) {
-            document.getElementById('ent-category').value = category;
-            document.getElementById('ent-attrs-container').innerHTML = "";
-            const modal = document.getElementById('entity-form-modal');
-            
-            if (name) {
-                let data = null;
-                if(category === 'quest') data = questDatabase[name];
-                else if(category === 'npc') data = npcDatabase[name];
-                else if(category === 'location') data = locationDatabase[name];
-                
-                document.getElementById('entity-form-title').innerText = `Edit ${category.toUpperCase()}`;
-                document.getElementById('ent-original-name').value = name;
-                document.getElementById('ent-name').value = data?.name || name;
-                document.getElementById('ent-details').value = data?.details || "";
-                document.getElementById('ent-status').value = data?.status || "active";
-
-                const attrs = data?.attributes || {};
-                
-                if(category === 'quest') {
-                    addAttrField('Issuer', attrs.issuer);
-                    addAttrField('Rewards', attrs.rewards);
-                    addAttrField('Trigger', attrs.trigger || attrs.completion_condition);
-                } else if(category === 'location') {
-                    addAttrField('Region', attrs.region);
-                } else if(category === 'npc') {
-                    // --- UPDATED FOR SPATIAL PERSISTENCE ---
-                    addAttrField('Location', attrs.location); 
-                    addAttrField('Clothing', attrs.clothing); 
-                    // ---------------------------------------
-                    addAttrField('Race', attrs.race);
-                    addAttrField('Gender', attrs.gender);
-                    addAttrField('Role', attrs.role);
-                    addAttrField('State', attrs.state);
-                    addAttrField('Appearance', attrs.appearance);
-                    addAttrField('Personality', attrs.personality);
-                    addAttrField('Relationships', attrs.relationships);
-                }
-            } else {
-                document.getElementById('entity-form-title').innerText = `Add New ${category.toUpperCase()}`;
-                document.getElementById('ent-original-name').value = "";
-                document.getElementById('ent-name').value = "";
-                document.getElementById('ent-details').value = "";
-                document.getElementById('ent-status').value = "background"; 
-                
-                if(category === 'npc') {
-                    ['Location', 'Clothing', 'Race', 'Gender', 'Role', 'State', 'Appearance', 'Personality'].forEach(f => addAttrField(f, ''));
-                } else if (category === 'quest') {
-                    ['Issuer', 'Rewards', 'Trigger'].forEach(f => addAttrField(f, ''));
-                }
-            }
-            modal.classList.remove('hidden');
-        }
-
-        function addAttrField(label, value) {
-            const div = document.createElement('div');
-            let inputField = `<input type="text" data-key="${label.toLowerCase()}" class="ent-attr-input w-full bg-darkbg border border-gray-700 rounded p-2 text-white text-sm" value="${value || ''}">`;
-            if (['Appearance', 'Personality', 'Backstory', 'Relationships'].includes(label)) {
-                inputField = `<textarea data-key="${label.toLowerCase()}" class="ent-attr-input w-full bg-darkbg border border-gray-700 rounded p-2 text-white text-sm h-16">${value || ''}</textarea>`;
-            }
-            div.innerHTML = `<label class="text-xs font-bold text-gray-500 uppercase block mb-1">${label}</label>${inputField}`;
-            document.getElementById('ent-attrs-container').appendChild(div);
-        }
-
-        async function submitEntityForm() {
-            const cat = document.getElementById('ent-category').value;
-            const originalName = document.getElementById('ent-original-name').value;
-            const action = originalName ? 'edit' : 'add';
-            const attrs = {};
-            document.querySelectorAll('.ent-attr-input').forEach(el => { if(el.value) attrs[el.dataset.key] = el.value; });
-            await fetch('/api/rpg/manage/entity', {
-                method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({thread_id: threadId, category: cat, action: action, original_name: originalName || null, data: { name: document.getElementById('ent-name').value, details: document.getElementById('ent-details').value, status: document.getElementById('ent-status').value, attributes: attrs }})
-            });
-            closeModal('entity-form-modal'); loadData();
-        }
-
-        async function deleteEntity(category, name) {
-            if(!confirm(`Delete this ${category}?`)) return;
-            await fetch('/api/rpg/manage/entity', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({thread_id: threadId, category: category, action: 'delete', original_name: name}) });
-            loadData();
-        }
-
-        function openLogForm(id=null, note=null, status='pending') {
-            document.getElementById('log-id').value = id || ""; document.getElementById('log-note').value = note || ""; document.getElementById('log-status').value = status;
-            document.getElementById('log-form-modal').classList.remove('hidden');
-        }
-
-        async function submitLogForm() {
-            const id = document.getElementById('log-id').value;
-            await fetch('/api/rpg/manage/log', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ thread_id: threadId, action: id ? 'edit' : 'add', log_id: id || null, note: document.getElementById('log-note').value, status: document.getElementById('log-status').value }) });
-            closeModal('log-form-modal'); loadData();
-        }
-
-        async function deleteLog(id) {
-            if(!confirm("Delete log entry?")) return;
-            await fetch('/api/rpg/manage/log', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({thread_id: threadId, action: 'delete', log_id: id}) });
-            loadData();
-        }
-
-        function openQuestModal(name) {
-            const q = questDatabase[name]; if(!q) return;
-            const attrs = q.attributes || {};
-            document.getElementById('modal-quest-name').innerText = q.name;
-            document.getElementById('modal-quest-desc').innerText = q.details;
-            document.getElementById('modal-quest-status').innerText = q.status;
-            document.getElementById('modal-quest-status').className = q.status === 'active' ? "text-xs font-bold uppercase tracking-wider mt-1 text-green-400" : "text-xs font-bold uppercase tracking-wider mt-1 text-gray-500";
-            document.getElementById('modal-quest-issuer').innerText = attrs.issuer || "Unknown";
-            document.getElementById('modal-quest-trigger').innerText = attrs.completion_condition || attrs.trigger || "Check Quest Log";
-            document.getElementById('modal-quest-rewards').innerText = attrs.rewards || "None";
-            document.getElementById('quest-modal').classList.remove('hidden');
-        }
-
-        function openNPCModal(name) {
-            const n = npcDatabase[name]; if(!n) return;
-            currentNPCView = name;
-            const attrs = n.attributes || {};
-            document.getElementById('modal-npc-name').innerText = n.name;
-            document.getElementById('modal-npc-role').innerText = attrs.role || "Character";
-            document.getElementById('modal-npc-age').innerText = attrs.age || "?";
-            document.getElementById('modal-npc-race').innerText = attrs.race || "?";
-            const stateEl = document.getElementById('modal-npc-state');
-            stateEl.innerText = `${attrs.state || "Alive"} | ${attrs.condition || "Healthy"}`;
-            stateEl.className = attrs.state?.toLowerCase() === 'dead' ? "font-bold text-red-500" : "font-bold text-green-400";
-            document.getElementById('modal-npc-app').innerText = attrs.appearance || "No description.";
-            document.getElementById('modal-npc-personality').innerText = attrs.personality || "No personality data.";
-            document.getElementById('modal-npc-rel').innerText = attrs.relationships || attrs.relationship || "Neutral";
-            document.getElementById('new-mem-text').value = "";
-            renderNPCMemories(attrs.history || []);
-            document.getElementById('npc-modal').classList.remove('hidden');
-        }
-
-        function renderNPCMemories(history) {
-            const container = document.getElementById('npc-memory-list');
-            if (!history || history.length === 0) { container.innerHTML = `<div class="text-center text-gray-600 text-xs italic py-10">No individual memories recorded yet.<br>Add acts, achievements, or key activities above.</div>`; return; }
-            const sortedHistory = [...history].reverse();
-            container.innerHTML = sortedHistory.map(mem => {
-                let icon = "📝", color = "gray";
-                if(mem.type === 'achievement') { icon = "🏆"; color = "yellow"; }
-                if(mem.type === 'activity') { icon = "🏃"; color = "blue"; }
-                if(mem.type === 'interaction') { icon = "💬"; color = "purple"; }
-                if(mem.type === 'secret') { icon = "🔒"; color = "red"; }
-                return `<div class="bg-card p-3 rounded-lg border border-gray-700/50 hover:border-${color}-500/30 transition group flex gap-3 relative"><div class="text-xl mt-1">${icon}</div><div class="flex-1"><div class="flex justify-between items-center mb-1"><span class="text-[10px] font-bold uppercase text-${color}-400 tracking-wider">${mem.type}</span><span class="text-[10px] font-mono text-gray-600">${mem.timestamp ? mem.timestamp.split('T')[0] : ''}</span></div><p class="text-gray-300 text-sm leading-snug">${mem.text}</p></div><button onclick="deleteNPCMemory('${mem.id}')" class="absolute top-2 right-2 opacity-0 group-hover:opacity-100 text-red-500 hover:text-red-400 font-bold text-xs bg-black/50 px-2 py-1 rounded transition">DEL</button></div>`;
-            }).join('');
-        }
-
-        async function addNPCMemory() {
-            const text = document.getElementById('new-mem-text').value;
-            const type = document.getElementById('new-mem-type').value;
-            if(!text || !currentNPCView) return;
-            const res = await fetch('/api/rpg/manage/npc_memory', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ thread_id: threadId, npc_name: currentNPCView, action: 'add', memory_type: type, text: text }) });
-            if(res.ok) { document.getElementById('new-mem-text').value = ""; await loadData(); openNPCModal(currentNPCView); }
-        }
-
-        async function deleteNPCMemory(memId) {
-            if(!confirm("Delete this memory forever?")) return;
-            await fetch('/api/rpg/manage/npc_memory', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ thread_id: threadId, npc_name: currentNPCView, action: 'delete', memory_type: 'any', text: memId }) });
-            await loadData(); openNPCModal(currentNPCView);
-        }
-
-        setInterval(loadData, 5000);
-        document.getElementById('terminal-clock').innerText = new Date().toLocaleTimeString();
-        loadData();
-    </script>
+const start = location.hash.slice(1);
+if ($('v-' + start)) show(start);
+load(true);
+setInterval(() => {
+  const typing = document.activeElement?.closest?.('.drawer') && /INPUT|TEXTAREA/.test(document.activeElement.tagName);
+  if (!document.querySelector('dialog[open]') && !typing && document.visibilityState === 'visible') load(false);
+}, 8000);
+</script>
 </body>
 </html>

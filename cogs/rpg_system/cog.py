@@ -17,6 +17,7 @@ from .memory import RPGContextManager
 from .engine import RPGEngine
 from .quickstart import QuickstartManager, QuickstartModal, SETUP_STATUS
 from .utils import RPGLogger
+from utils.interactions import tracker
 from . import prompts, tools
 import os
 
@@ -339,6 +340,7 @@ class RPGAdventureCog(commands.Cog):
                     await self.quickstart.handle_message(message, session)
                 return
 
+            tracker.begin(message.channel, [(message.author, 1)], "rpg", "turn")
             prompt = f"{message.author.name}: {message.content}"
             await self.engine.process_turn(
                 channel=message.channel, 

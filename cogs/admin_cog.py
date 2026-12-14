@@ -242,7 +242,7 @@ class AdminCog(commands.Cog, name="Admin"):
             to_reset = [
                 key for key, npc in npcs.items()
                 if isinstance(npc, dict)
-                and npc.get("status") != "background"
+                and npc.get("status") not in ("background", "companion", "dead")
                 and not re.search(r"companion|party", str((npc.get("attributes") or {}).get("role", "")), re.I)
             ]
 

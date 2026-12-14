@@ -13,6 +13,7 @@ from utils.timezone_manager import get_local_time
 from utils.ai_client import embed
 from utils.vector_search import cosine_similarity, rank_documents
 from . import prompts
+from . import npcs as npcs_mod
 
 def turn_text(turn) -> str:
     return f"[{turn['user_name']}]: {turn['input']}\n[DM]: {turn['output']}"
@@ -304,6 +305,55 @@ class RPGContextManager:
             output.append(profile_txt)
         return "\n".join(output)
 
+    @staticmethod
+    def _format_npcs(npc_map, active_loc_names, current_input, max_active=6, max_recalled=3):
+        """NPC lines for the game master: who is here, what the player knows them as, how they feel."""
+        text_in = npcs_mod.norm(current_input)
+        scored = []
+        for npc in (npc_map or {}).values():
+            if not isinstance(npc, dict) or npc.get("status") == "dead":
+                continue
+            a = npc.get("attributes") or {}
+            role = str(a.get("role", "")).lower()
+            companion = npc.get("status") == "companion" or "companion" in role or "party" in role
+            present = npc.get("status") == "active" or (
+                str(a.get("location", "")).lower().strip() in active_loc_names and a.get("location"))
+            mentioned = any(n and npcs_mod.norm(n) and npcs_mod.norm(n) in text_in for n in npcs_mod.names_of(npc))
+            score = 40 * companion + 30 * mentioned + 20 * bool(present)
+            if score:
+                scored.append((score, npc))
+        scored.sort(key=lambda x: (x[0], str(x[1].get("last_updated", ""))), reverse=True)
+        here = [n for sc, n in scored if sc >= 20][:max_active]
+        recalled = [n for sc, n in scored if sc < 20][:max_recalled]
+
+        lines = []
+        for npc in here:
+            a = npc.get("attributes") or {}
+            known = a.get("name_known", True)
+            rel = int(a.get("relationship") or 0)
+            last = (a.get("relationship_log") or [{}])[-1].get("reason")
+            tag = "COMPANION" if npc.get("status") == "companion" else "IN SCENE"
+            who = (f"**{npc['name']}**" if known else
+                   f"**{npc['name']}** (NAME UNKNOWN to the player character: call them \"{npcs_mod.display_name(npc)}\")")
+            line = (f"> 👤 {who} [{tag}] [{a.get('race', '?')} | {a.get('gender', '?')}"
+                    + (f" | {a['role']}" if a.get("role") else "") + "]\n"
+                    f">    ├─ **FEELS ABOUT PLAYER:** {npcs_mod.relationship_label(rel)} ({rel:+d})"
+                    + (f", last change: {last}" if last else "") + "\n")
+            if a.get("goal"): line += f">    ├─ **WANTS:** {a['goal']}\n"
+            if a.get("faction"): line += f">    ├─ **FACTION:** {a['faction']}\n"
+            if a.get("aliases"): line += f">    ├─ **ALSO CALLED:** {', '.join(map(str, a['aliases']))}\n"
+            line += f">    ├─ **INFO:** {npc.get('details', '')}"
+            hist = a.get("history") or []
+            if hist:
+                line += "\n>    └─ **REMEMBERS:** " + " | ".join(m.get("text", "") for m in hist[-3:])
+            lines.append(line)
+        for npc in recalled:
+            a = npc.get("attributes") or {}
+            rel = int(a.get("relationship") or 0)
+            known = "" if a.get("name_known", True) else f" (name unknown to player: \"{npcs_mod.display_name(npc)}\")"
+            lines.append(f"> 👥 **{npc['name']}**{known} (not here): {npcs_mod.relationship_label(rel)} ({rel:+d}). {npc.get('details', '')}")
+        return lines, {"active": [n["name"] for n in here], "recalled": [n["name"] for n in recalled]}
+
     def _format_world_sheet(self, thread_id, current_input=""):
         data = rpg_world_state_collection.find_one({"thread_id": int(thread_id)})
         if not data:
@@ -340,73 +390,10 @@ class RPGContextManager:
         )
         debug_snapshot["active_quests"] = [q['name'] for q in active_quests]
 
-        npcs = data.get("npcs", {})
-        visible_npcs = []
-        input_lower = current_input.lower()
-
-        for npc in npcs.values():
-            attrs = npc.get("attributes", {})
-            npc_loc = attrs.get("location", "").lower().strip()
-            role = attrs.get("role", "").lower().strip()
-            status = npc.get("status", "background").lower()
-            name_lower = npc['name'].lower()
-
-            is_companion = "companion" in role or "party" in role
-            is_present = npc_loc and (npc_loc in active_loc_names)
-            is_active_forced = status == "active"
-            is_mentioned = name_lower in input_lower
-
-            if (is_companion or is_present or is_active_forced or is_mentioned) and status != "dead":
-                npc["_temp_score"] = 0
-                if is_mentioned: npc["_temp_score"] += 30
-                if is_companion: npc["_temp_score"] += 20
-                if is_present: npc["_temp_score"] += 10
-                if is_active_forced: npc["_temp_score"] += 1
-                visible_npcs.append(npc)
-
-        visible_npcs.sort(key=lambda x: x.get("_temp_score", 0), reverse=True)
-        # Separate into active vs recalled
-        active_npcs = [n for n in visible_npcs if n.get("_temp_score", 0) >= 10][:4]
-        
-        active_names_set = {n['name'] for n in active_npcs}
-        recalled_npcs = [n for n in visible_npcs if n['name'] not in active_names_set][:3]
-
-        npc_list = []
-        for npc in active_npcs:
-            attrs = npc.get("attributes", {})
-            alias_str = " ".join([f"`{a}`" for a in attrs.get("aliases", [])]) if attrs.get("aliases") else ""
-            rel = attrs.get("relationships") or "Neutral"
-            if isinstance(rel, list): rel = ", ".join(rel)
-            clothing = attrs.get("clothing", "Standard attire")
-            history = attrs.get("history", [])
-            history_txt = ""
-            if history:
-                recent_mems = history[-3:]
-                history_txt = "\n>    └─ **MEMORIES:** " + " | ".join([f"[{m['type'].upper() if 'type' in m else 'MEM'}] {m['text']}" for m in recent_mems])
-
-            npc_list.append(
-                f"> 👤 **{npc['name']}** [{attrs.get('race','?')} | {attrs.get('gender','?')}] {alias_str}\n"
-                f">    ├─ **STATUS:** {attrs.get('condition','Alive')} | **WEARING:** {clothing}\n"
-                f">    ├─ **RELATIONSHIP:** {rel}\n"
-                f">    ├─ **INFO:** {npc['details']}"
-                f"{history_txt}"
-            )
-            debug_snapshot["active_npcs"].append(npc['name'])
-            
-        for npc in recalled_npcs:
-            attrs = npc.get("attributes", {})
-            rel = attrs.get("relationships") or "Neutral"
-            if isinstance(rel, list): rel = ", ".join(rel)
-            npc_list.append(f"> 👥 **{npc['name']}** (Background/Recalled): [{rel}] {npc['details']}")
-            debug_snapshot["recalled_npcs"].append(npc['name'])
-
-        active_names = [n['name'].lower() for n in active_npcs + recalled_npcs]
-        for key, npc in npcs.items():
-            if npc['name'].lower() not in active_names and npc['name'].lower() in input_lower:
-                npc_list.append(f"> 🧠 **{npc['name']}** (Recalled Memory): {npc['details']}")
-                debug_snapshot["recalled_npcs"].append(npc['name'])
-
-        npc_text = "**👥 NPC REGISTRY (NEARBY / ACTIVE):**\n" + "\n".join(npc_list) if npc_list else "**👥 NPC REGISTRY:** No one relevant nearby."
+        npc_list, picked = self._format_npcs(data.get("npcs", {}), active_loc_names, current_input)
+        debug_snapshot["active_npcs"] = picked["active"]
+        debug_snapshot["recalled_npcs"] = picked["recalled"]
+        npc_text = ("**👥 PEOPLE (in the scene first):**\n" + "\n".join(npc_list)) if npc_list else "**👥 PEOPLE:** No one relevant nearby."
 
         events = data.get("events", {})
         event_list = list(events.values())[-5:]

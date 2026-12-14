@@ -46,6 +46,14 @@ user_timezones_collection = db["user_timezones"]
 reminders_collection = db["reminders"]
 logs_collection = db["improved_logs"]
 
+# Dashboard statistics (see utils/interactions.py and cogs/stats_cog.py)
+interaction_events_collection = db["interaction_events"]   # One row per AnTiMa <-> member exchange
+interaction_users_collection = db["interaction_users"]     # Per-member summary of those exchanges
+bot_message_daily_collection = db["bot_message_daily"]     # Messages AnTiMa sent, per day and server
+guild_snapshots_collection = db["guild_snapshots"]         # Latest server facts, refreshed by the bot
+guild_daily_collection = db["guild_daily"]                 # Member count, joins and leaves per day
+ai_usage_daily_collection = db["ai_usage_daily"]           # AI calls and tokens per day and call site
+
 def init_db():
     try:
         client.admin.command('ping')
@@ -78,6 +86,14 @@ def init_db():
         # 7. Web setup/persona tokens: auto-delete a day after issue (the dashboard rejects them after 2h)
         rpg_web_tokens_collection.create_index("created_at", expireAfterSeconds=24 * 60 * 60)
         
+        # 8. Dashboard statistics: exchanges are kept for a year
+        interaction_events_collection.create_index("ts", expireAfterSeconds=365 * 24 * 60 * 60)
+        interaction_events_collection.create_index([("guild_id", 1), ("ts", -1)])
+        interaction_events_collection.create_index([("user_id", 1), ("ts", -1)])
+        interaction_users_collection.create_index("last_seen")
+        bot_message_daily_collection.create_index("day")
+        guild_daily_collection.create_index([("guild_id", 1), ("day", 1)])
+
         print("[OK] Database Indexes Verified.")
         
     except Exception as e:

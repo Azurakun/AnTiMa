@@ -295,7 +295,7 @@ class AIChatCog(commands.Cog, name="AIChat"):
             if looks_like_rpg_setup(request):
                 await rpg_cog.quickstart.offer(
                     message, request,
-                    chat_fallback=lambda: handle_single_user_response(self, message, request, message.author),
+                    chat_fallback=lambda: handle_single_user_response(self, message, request, message.author, user_msgs=0),
                 )
                 return
 
