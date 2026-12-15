@@ -219,3 +219,32 @@ def test_queued_turn_reads_fresh_turn_number(rig):
     asyncio.run(both())
     turn_ids = [c[1]["content"].split("Turn ")[1].split(" ")[0] for c in state["calls"]]
     assert turn_ids == ["4", "5"]
+
+
+def test_long_replies_split_at_paragraph_breaks():
+    from cogs.rpg_system.engine import RPGEngine
+    paras = [f'"Line {i}," she said. ' + "word " * 150 for i in range(12)]
+    text = "\n\n".join(p.strip() for p in paras)
+    chunks = RPGEngine._split_for_embeds(text)
+    assert len(chunks) > 1
+    assert all(len(c) <= 4000 for c in chunks)
+    assert "\n\n".join(chunks) == text  # nothing lost, every piece starts at a paragraph
+
+
+def test_one_huge_paragraph_is_cut_between_words():
+    from cogs.rpg_system.engine import RPGEngine
+    text = "He ran. " * 900
+    chunks = RPGEngine._split_for_embeds(text)
+    assert all(len(c) <= 4000 for c in chunks)
+    assert all(c.endswith(".") for c in chunks)
+
+
+@pytest.mark.parametrize("text,action", [
+    ("I shoot the nearest goblin", True),
+    ("he attacks with the knife", True),
+    ("Aims at whatever is about to appear", True),
+    ('"Who\'s coming for you?"', False),
+    ("I look at the goblins and say hello", False),  # "go" inside "goblins" is not an action
+])
+def test_action_words_match_whole_words(text, action):
+    assert bool(RPGEngine._ACTION_WORDS.search(text.lower())) is action

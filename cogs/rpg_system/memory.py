@@ -339,6 +339,16 @@ class RPGContextManager:
                     + (f" | {a['role']}" if a.get("role") else "") + "]\n"
                     f">    ├─ **FEELS ABOUT PLAYER:** {npcs_mod.relationship_label(rel)} ({rel:+d})"
                     + (f", last change: {last}" if last else "") + "\n")
+            guide = npcs_mod.age_guide(a.get("age"))
+            if guide:
+                line += f">    ├─ **AGE {a.get('age')} ({guide[0]}), ACT THIS AGE:** {guide[1]}\n"
+            if a.get("backstory"): line += f">    ├─ **BACKSTORY:** {a['backstory']}\n"
+            if a.get("personality"): line += f">    ├─ **PERSONALITY:** {a['personality']}\n"
+            if a.get("voice"): line += f">    ├─ **HOW THEY TALK:** {a['voice']}\n"
+            if a.get("mood"):
+                earlier = npcs_mod.recent_moods(a)
+                line += f">    ├─ **MOOD NOW (start from here):** {a['mood']}" + (
+                    f" (earlier: {' → '.join(earlier)})" if earlier else "") + "\n"
             if a.get("goal"): line += f">    ├─ **WANTS:** {a['goal']}\n"
             if a.get("faction"): line += f">    ├─ **FACTION:** {a['faction']}\n"
             if a.get("aliases"): line += f">    ├─ **ALSO CALLED:** {', '.join(map(str, a['aliases']))}\n"

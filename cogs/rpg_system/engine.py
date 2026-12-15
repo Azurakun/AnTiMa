@@ -1,5 +1,6 @@
 # cogs/rpg_system/engine.py
 import discord
+import os
 import asyncio
 import random
 import traceback
@@ -133,7 +134,11 @@ RPG_MAIN_TOOLS = [
                     "relationship_change": {"type": "integer", "description": "NPC only: how this scene changed their feelings toward the player character, -25 to 25 (e.g. saved their life +20, threatened them -15). Omit if unchanged."},
                     "relationship_reason": {"type": "string", "description": "NPC only: why the relationship changed, one short sentence."},
                     "goal": {"type": "string", "description": "NPC only: what they want right now."},
-                    "faction": {"type": "string", "description": "NPC only: the group they belong to, if any."}
+                    "faction": {"type": "string", "description": "NPC only: the group they belong to, if any."},
+                    "personality": {"type": "string", "description": "NPC only: 2-4 lasting traits that shape how they act, e.g. 'timid, stubborn, protective of her brother'."},
+                    "voice": {"type": "string", "description": "NPC only: how they talk, e.g. 'short sentences, local slang, swears when angry' or 'stammers, barely speaks to strangers'."},
+                    "mood": {"type": "string", "description": "NPC only: how they feel at the end of this scene, how strongly, why, and how it shows, e.g. 'in shock, shaking, cannot speak: just watched four goblins die'."},
+                    "backstory": {"type": "string", "description": "NPC only: 1-3 sentences of their past that explain who they are and how they behave. Invent it if the story has not said."}
                 },
                 "required": ["thread_id", "category", "name"]
             }
@@ -194,7 +199,8 @@ RPG_MAIN_TOOLS = [
 import copy
 
 ENTITY_ARGS = {"category", "name", "details", "status", "attributes", "memory_add", "age", "previous_name",
-               "aliases", "name_known", "descriptor", "relationship_change", "relationship_reason", "goal", "faction"}
+               "aliases", "name_known", "descriptor", "relationship_change", "relationship_reason", "goal", "faction",
+               "personality", "voice", "mood", "backstory"}
 
 RPG_SCRIBE_TOOLS = []
 for t in RPG_MAIN_TOOLS:
@@ -209,6 +215,11 @@ for t in RPG_MAIN_TOOLS:
 
 
 class RPGEngine:
+    # Whole words only ("go" must not match "goblins"); the \w* lets "shoots" and "attacking" count.
+    _ACTION_WORDS = re.compile(
+        r"\b(attack|cast|shoot|shot|fire|fight|run|charge|grab|dodge|climb|break|stab|slash|swing|punch|kick|"
+        r"throw|jump|duck|tackle|flee|aim)\w*")
+
     def __init__(self, bot, model_unused=None, memory_manager=None, scribe_model_unused=None):
         self.bot = bot
         self.memory_manager = memory_manager
@@ -230,7 +241,19 @@ class RPGEngine:
             }
         return self.active_sessions[channel_id]
 
-    async def _build_turn_messages(self, channel_id, session_db, user_input):
+    @staticmethod
+    def _mature_allowed(channel):
+        """Mature content only in channels Discord marks age-restricted (threads follow their parent).
+        RPG_MATURE_CONTENT=off turns it off everywhere."""
+        if os.environ.get("RPG_MATURE_CONTENT", "nsfw_channels").strip().lower() in ("off", "false", "0", "no"):
+            return False
+        is_nsfw = getattr(channel, "is_nsfw", None)
+        try:
+            return bool(is_nsfw()) if callable(is_nsfw) else False
+        except Exception:
+            return False
+
+    async def _build_turn_messages(self, channel_id, session_db, user_input, mature=False):
         """
         Builds a fresh prompt for this turn from the database: rules, world sheet, player
         profiles, recent turns and relevant memories. Rebuilding every turn means world
@@ -252,7 +275,7 @@ class RPGEngine:
             "rag_hits": debug_data.get("rag_hits_count", 0),
             "active_npcs": active_npcs
         })
-        system_prime = prompts.build_system_prompt(session_db, memory_block)
+        system_prime = prompts.build_system_prompt(session_db, memory_block, mature=mature)
         return [{"role": "system", "content": system_prime}], active_npcs
 
     @staticmethod
@@ -286,7 +309,8 @@ class RPGEngine:
 
             if await self.memory_manager.archive_old_turns(channel.id, session_db):
                 session_db = await asyncio.to_thread(rpg_sessions_collection.find_one, {"thread_id": channel.id})
-            messages, active_npcs = await self._build_turn_messages(channel.id, session_db, prompt)
+            messages, active_npcs = await self._build_turn_messages(
+                channel.id, session_db, prompt, mature=self._mature_allowed(channel))
             session_data = self._turn_state(channel.id, session_db)
             session_data['active_npcs'] = active_npcs
             session_data['owner_id'] = session_db.get('owner_id')
@@ -320,22 +344,23 @@ class RPGEngine:
             reroll_instr = "Reroll requested." if is_reroll else ""
 
             passive_keywords = ["...", "wait", "nothing", "silence", "stares", "blinks", "hmm", "listen"]
-            action_indicators = ["attack", "cast", "shoot", "run", "go", "use", "look", "grab", "dodge", "check", "climb", "break"]
-
             prompt_lower = prompt.lower()
             is_short = len(prompt) < 15
             is_keyword = any(k == prompt_lower.strip() for k in passive_keywords)
-            contains_action = any(verb in prompt_lower for verb in action_indicators)
+            contains_action = bool(self._ACTION_WORDS.search(prompt_lower))
             is_passive = (is_short or is_keyword) and not contains_action
 
             await status.set("Analyzing Scene Pacing...")
 
-            if contains_action or is_reroll:
-                pacing = "FAST / INTENSE. Short, punchy sentences. Focus on movement, impact, and visceral sensation. Adrenaline."
+            # This only sets the rhythm of the prose. How fast the story moves is the PACING PROTOCOL's job.
+            if contains_action:
+                pacing = ("ACTION. While the action lasts: short, punchy sentences, movement, impact and sensation; "
+                          "people shout, warn and curse in short lines. This is the rhythm of the prose, not a reason "
+                          "to rush the story: once the action is over, slow down for the reactions and feelings.")
             elif is_short:
-                pacing = "NEUTRAL. Keep the flow moving. React naturally to the brevity."
+                pacing = "NEUTRAL. React naturally to the short input. Do not fill the gap with new events."
             else:
-                pacing = "SLOW / ATMOSPHERIC. Let the moment breathe: subtext, small reactions, a few well-chosen details."
+                pacing = "SLOW / ATMOSPHERIC. Let the moment breathe: feelings, subtext, small reactions, a few well-chosen details."
 
             social_pressure = ""
             if is_passive and not is_reroll:
@@ -635,10 +660,33 @@ class RPGEngine:
         except Exception as e:
             return f"Tool Error: {e}"
 
+    @staticmethod
+    def _split_for_embeds(text, limit=4000):
+        """Split a long reply into embed-sized pieces at paragraph breaks, so no piece ends mid-sentence."""
+        chunks, current = [], ""
+        for para in text.strip().split("\n\n"):
+            while len(para) > limit:  # one huge paragraph: cut at the last sentence end that fits
+                cut = max(para.rfind(". ", 0, limit), para.rfind("\" ", 0, limit), para.rfind(" ", 0, limit))
+                cut = cut + 1 if cut > 0 else limit
+                if current:
+                    chunks.append(current)
+                    current = ""
+                chunks.append(para[:cut].rstrip())
+                para = para[cut:].lstrip()
+            candidate = f"{current}\n\n{para}" if current else para
+            if len(candidate) > limit:
+                chunks.append(current)
+                current = para
+            else:
+                current = candidate
+        if current:
+            chunks.append(current)
+        return chunks or ["..."]
+
     async def _send_narrative(self, channel, text, messages, turn_id, proposed_actions=None, user=None):
         clean_text = re.sub(r'\n{3,}', '\n\n', text)
         footer = await self.memory_manager.get_token_count_and_footer(messages, turn_id)
-        chunks = [clean_text[i:i+4000] for i in range(0, len(clean_text), 4000)] or ["..."]
+        chunks = self._split_for_embeds(clean_text)
         msg_ids = []
 
         for i, chunk in enumerate(chunks):
@@ -689,6 +737,8 @@ class RPGEngine:
             if a.get("aliases"): bits.append("also called " + "; ".join(map(str, a["aliases"])))
             if a.get("descriptor"): bits.append(f"described as '{a['descriptor']}'")
             bits.append(f"relationship {a.get('relationship', 0)} ({npcs.relationship_label(a.get('relationship'))})")
+            for f in ("age", "backstory", "personality", "voice", "mood"):
+                bits.append(f"{f}: {a[f]}" if a.get(f) else f"{f}: MISSING")
             lines.append(f"- {npc.get('name')}: " + ", ".join(bits) + (f". {npc.get('details', '')[:160]}" if npc.get("details") else ""))
         locs = [l.get("name") for l in (world_data.get("locations") or {}).values() if isinstance(l, dict)]
         quests = [f"{q.get('name')} ({q.get('status', 'active')})" for q in (world_data.get("quests") or {}).values() if isinstance(q, dict)]

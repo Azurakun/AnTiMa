@@ -142,7 +142,7 @@ def update_world_entity(thread_id: str, category: str, name: str, details: str =
         category = str(category).lower()
 
         if category == "npc":
-            for k in ("goal", "faction", "location", "role"):
+            for k in ("goal", "faction", "location", "role", "personality", "voice", "mood", "backstory"):
                 if kwargs.get(k) not in (None, ""):
                     attributes[k] = kwargs.pop(k)
             extra = {k: kwargs[k] for k in NPC_FIELDS if k in kwargs and kwargs[k] is not None}

@@ -243,13 +243,13 @@ const STATUSES = {
 };
 const FIELDS = {
   quest: ['issuer', 'rewards', 'trigger'],
-  npc: ['descriptor', 'role', 'faction', 'race', 'gender', 'age', 'location', 'clothing', 'goal', 'appearance', 'personality'],
+  npc: ['descriptor', 'role', 'faction', 'race', 'gender', 'age', 'location', 'clothing', 'goal', 'backstory', 'personality', 'voice', 'mood', 'appearance'],
   location: ['region'],
   event: [],
 };
-const LONG = new Set(['appearance', 'personality', 'relationships', 'rewards', 'trigger', 'goal', 'descriptor']);
-const LABELS = { descriptor: 'Described as (while the name is unknown)', goal: 'Wants' };
-const HIDDEN = new Set(['history', 'aliases', 'name_known', 'descriptor', 'relationship', 'relationship_log', 'goal', 'faction']);
+const LONG = new Set(['appearance', 'backstory', 'personality', 'voice', 'mood', 'relationships', 'rewards', 'trigger', 'goal', 'descriptor']);
+const LABELS = { descriptor: 'Described as (while the name is unknown)', goal: 'Wants', voice: 'How they talk', mood: 'Mood right now' };
+const HIDDEN = new Set(['history', 'aliases', 'name_known', 'descriptor', 'relationship', 'relationship_log', 'mood_log', 'goal', 'faction']);
 const TIERS = [[-60, 'Hostile'], [-20, 'Unfriendly'], [20, 'Neutral'], [60, 'Friendly'], [90, 'Trusted'], [101, 'Devoted']];
 const relLabel = v => TIERS.find(t => (Number(v) || 0) < t[0])[1];
 const relTag = v => { v = Number(v) || 0; const cls = v <= -20 ? 'bad' : v >= 20 ? 'good' : ''; return `<span class="tag ${cls}">${relLabel(v)} ${v > 0 ? '+' : ''}${v}</span>`; };

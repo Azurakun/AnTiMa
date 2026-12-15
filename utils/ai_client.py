@@ -323,19 +323,34 @@ def get_client() -> AsyncOpenAI:
             max_retries=_config["max_retries"],
         )
         extra = _config.get("extra_body")
-        if extra and os.environ.get("AI_REASONING", "").lower() not in ("on", "true", "1"):
-            _add_default_body(_client, extra)
+        if os.environ.get("AI_REASONING", "").lower() in ("on", "true", "1"):
+            extra = None
+        _add_defaults(_client, extra, _default_max_tokens())
         logger.info(f"AI Client created: {AI_PROVIDER.upper()} | Main: {MAIN_MODEL} | Fast: {FAST_MODEL}")
     return _client
 
 
-def _add_default_body(client: AsyncOpenAI, extra: dict) -> None:
-    """Sends `extra` with every chat request; a caller's own extra_body still wins."""
+def _default_max_tokens() -> int:
+    """Output cap for calls that set none (AI_MAX_TOKENS, default 4096).
+
+    Without a cap OpenRouter reserves the model's whole output limit (131k tokens for DeepSeek)
+    against the account balance and refuses the request once credit runs low."""
+    try:
+        return max(256, int(os.environ.get("AI_MAX_TOKENS", "4096")))
+    except ValueError:
+        return 4096
+
+
+def _add_defaults(client: AsyncOpenAI, extra: dict | None, max_tokens: int) -> None:
+    """Sends `extra` and a max_tokens cap with every chat request; a caller's own values still win."""
     completions = client.chat.completions
     original = completions.create
 
     async def create(*args, **kwargs):
-        kwargs["extra_body"] = {**extra, **(kwargs.get("extra_body") or {})}
+        if extra:
+            kwargs["extra_body"] = {**extra, **(kwargs.get("extra_body") or {})}
+        if kwargs.get("max_tokens") is None and kwargs.get("max_completion_tokens") is None:
+            kwargs["max_tokens"] = max_tokens
         return await original(*args, **kwargs)
 
     completions.create = create

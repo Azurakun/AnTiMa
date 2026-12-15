@@ -11,6 +11,7 @@ Fields this module adds to attributes:
   relationship       -100..100, how they feel about the player character (missing = 0)
   relationship_log   [{change, value, reason, timestamp}], newest last
   goal, faction      what they want right now, and the group they belong to
+  mood, mood_log     how they feel now, and their earlier moods [{mood, timestamp}], newest last
 Status: "active" (in the scene), "companion" (travels with the player, always in the scene),
 "background" (elsewhere) or "dead".
 """
@@ -30,6 +31,7 @@ RELATIONSHIP_TIERS = [  # (upper bound, label): a value below the bound gets the
 ]
 MAX_STEP = 25        # largest change one event can make
 LOG_KEEP = 20
+MOOD_KEEP = 6        # earlier moods kept in mood_log
 
 
 def norm(text) -> str:
@@ -96,6 +98,25 @@ def apply_relationship(attrs: dict, change, reason=None, now=None):
     log.append({"change": change, "value": value, "reason": str(reason or "").strip()[:200],
                 "timestamp": (now or datetime.utcnow()).isoformat()})
     attrs["relationship_log"] = log[-LOG_KEEP:]
+
+
+def record_mood(attrs: dict, mood, now=None):
+    """Sets the current mood and keeps the ones before it in mood_log, so the narrator can see how a
+    person's feelings have been moving instead of only where they are now."""
+    mood = str(mood or "").strip()
+    if not mood:
+        return
+    old = str(attrs.get("mood") or "").strip()
+    if old and norm(old) != norm(mood):
+        log = list(attrs.get("mood_log") or [])
+        log.append({"mood": old[:200], "timestamp": (now or datetime.utcnow()).isoformat()})
+        attrs["mood_log"] = log[-MOOD_KEEP:]
+    attrs["mood"] = mood
+
+
+def recent_moods(attrs: dict, count=2) -> list[str]:
+    """The moods before the current one, oldest first."""
+    return [str(e.get("mood", "")) for e in (attrs.get("mood_log") or [])[-count:] if e.get("mood")]
 
 
 def merge_docs(keep: dict, dup: dict) -> dict:
@@ -196,6 +217,7 @@ def upsert(npcs: dict, name: str, *, details=None, status=None, attributes=None,
         doc["status"] = normalize_status(status, doc.get("status") or "active")
     if doc.get("status") == "dead":
         attrs["state"] = "Dead"
+    record_mood(attrs, attrs_in.pop("mood", None), now)
     for k, v in attrs_in.items():
         if v not in (None, ""):
             attrs[k] = v
@@ -243,3 +265,98 @@ def display_name(npc: dict) -> str:
 
 def in_scene(npc: dict) -> bool:
     return npc.get("status") in ("active", "companion")
+
+
+# --- Age ---------------------------------------------------------------------
+# How people of each age talk and cope, written for the game master. Drawn from child-trauma guidance
+# (NCTSN, Merck Manual: young children cling, cry and freeze; school-age children regress and blame
+# themselves; adolescents feel shame and swing between moods) and adolescent-development research
+# (emotion regulation and decision-making under stress keep maturing into the twenties).
+
+_NUMBER_WORDS = {
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+    "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16,
+    "seventeen": 17, "eighteen": 18, "nineteen": 19, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50,
+    "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
+}
+_AGE_WORDS = [  # checked in order; first match wins
+    (("toddler", "infant", "baby"), 3),
+    (("little girl", "little boy", "small child", "young child"), 7),
+    (("preteen", "pre-teen"), 11),
+    (("child", "kid"), 8),
+    (("early teen", "young teen"), 13),
+    (("late teen",), 17),
+    (("teen", "adolescent", "youth"), 15),
+    (("twenties",), 23), (("thirties",), 35), (("forties",), 45), (("fifties",), 55),
+    (("sixties",), 65), (("seventies",), 75), (("eighties",), 85),
+    (("elder", "elderly", "old man", "old woman", "crone", "aged", "ancient"), 70),
+    (("middle-aged", "middle aged"), 45),
+    (("young man", "young woman", "young adult"), 22),
+    (("adult", "grown"), 35),
+]
+
+AGE_GUIDES = [  # (upper age bound, band label, guide)
+    (6, "SMALL CHILD",
+     "Says a few words at a time, simple and concrete. Cannot explain what happened or why. Wants a parent. "
+     "Under stress: cries, clings to whoever feels safe, freezes, hides, or goes silent."),
+    (10, "CHILD",
+     "Simple words, short sentences, lots of questions, says exactly what they feel. Thinks concretely and "
+     "may believe odd or magical explanations. Cannot weigh options or plan. Under stress: cries, freezes or "
+     "hides, asks for family, may blame themself, obeys whoever seems in charge."),
+    (13, "PRETEEN",
+     "Fuller sentences but a child's logic. Tries to act brave and it cracks. Thinks about right now: home, "
+     "family, pain, being in trouble. Easily embarrassed. Under stress: panics, babbles or shuts down, needs "
+     "an adult to decide, does what they are told."),
+    (16, "YOUNG TEEN",
+     "Talks in bursts and half-sentences, trails off, repeats themself. Big feelings that swing fast; hides fear "
+     "behind defiance or sulking, then is ashamed of crying. Knows what a kid in their world knows (family, "
+     "neighbours, chores, rumours) but not how adult things really work. Rarely thinks more than one step ahead. "
+     "Under stress: impulsive, blurts things out, clings or snaps, follows the adult's lead. What they know comes "
+     "out in scraps, mixed with their own worries, often only when asked."),
+    (18, "OLDER TEEN",
+     "Nearly adult speech, but acts surer than they are. Shows fear as anger or bravado and takes risks. Can "
+     "make a plan, but a shaky one under pressure."),
+    (26, "YOUNG ADULT",
+     "Adult speech and reasoning, but little experience. Under stress copes about as well as their background allows."),
+    (60, "ADULT",
+     "Full adult speech and judgement, shaped by their job and life. How well they handle danger depends on "
+     "their background (a soldier copes, a baker does not)."),
+    (200, "ELDER",
+     "Slower, unhurried speech, long memories, set in their ways; compares things to the past. Body may be frail "
+     "even if the mind is sharp."),
+]
+
+
+def parse_age(value) -> int | None:
+    """Best guess at an age in years from what the Scribe wrote ("13", "about thirteen", "early teens")."""
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return int(value) if value >= 0 else None
+    text = str(value).lower().replace("-", " ")
+    digits = re.findall(r"\d+", text)
+    if digits:
+        return int(digits[0])
+    words = re.findall(r"[a-z]+", text)
+    total = 0
+    for w in words:  # "twenty five", "thirteen"
+        if w in _NUMBER_WORDS:
+            total += _NUMBER_WORDS[w]
+    if total:
+        return total
+    raw = str(value).lower()
+    for keys, age in _AGE_WORDS:
+        if any(k in raw for k in keys):
+            return age
+    return None
+
+
+def age_guide(value) -> tuple[str, str] | None:
+    """(band label, how they talk and cope) for an age, or None when the age is unknown."""
+    age = parse_age(value)
+    if age is None:
+        return None
+    for bound, label, guide in AGE_GUIDES:
+        if age < bound:
+            return label, guide
+    return AGE_GUIDES[-1][1], AGE_GUIDES[-1][2]

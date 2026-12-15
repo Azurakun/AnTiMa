@@ -21,7 +21,7 @@ from utils.interactions import tracker
 from . import prompts, tools
 import os
 
-WEB_DASHBOARD_URL = os.environ.get("WEB_DASHBOARD_URL", "http://localhost:8000").strip()
+WEB_DASHBOARD_URL = os.environ.get("WEB_DASHBOARD_URL", "https://antima.vantproject.my.id").strip().rstrip("/")
 
 class RPGAdventureCog(commands.Cog):
     def __init__(self, bot: commands.Bot):

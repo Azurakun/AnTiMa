@@ -65,9 +65,11 @@ class StatusManager:
             pass
 
 def sanitize_age(age_input):
-    """Sanitizes age input to ensure it's a valid string/int."""
+    """Stores an age as plain years when it can be read ("about thirteen" -> "13"), else a short text."""
     if not age_input: return "Unknown"
-    return str(age_input)[:10]
+    from .npcs import parse_age
+    years = parse_age(age_input)
+    return str(years) if years is not None else str(age_input)[:20]
 
 def parse_narrative_response(text: str) -> tuple[str, list[str]]:
     """

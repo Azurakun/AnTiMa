@@ -103,3 +103,47 @@ def test_a_learned_name_stays_learned():
     reg = {"Kayn": make("Kayn", name_known=True)}
     reg, _, _ = npcs.upsert(reg, "Kayn", name_known=False, now=T0)
     assert reg["Kayn"]["attributes"]["name_known"] is True
+
+
+def test_ages_are_read_from_words_and_numbers():
+    assert npcs.parse_age("13") == 13
+    assert npcs.parse_age("about thirteen") == 13
+    assert npcs.parse_age("twenty-five") == 25
+    assert npcs.parse_age("early teens") == 13
+    assert npcs.parse_age("in her forties") == 45
+    assert npcs.parse_age("elderly") == 70
+    assert npcs.parse_age("?") is None and npcs.parse_age(None) is None
+
+
+def test_each_age_gets_the_right_guide():
+    assert npcs.age_guide("7")[0] == "CHILD"
+    assert npcs.age_guide("12")[0] == "PRETEEN"
+    assert npcs.age_guide("about thirteen")[0] == "YOUNG TEEN"
+    assert npcs.age_guide("17")[0] == "OLDER TEEN"
+    assert npcs.age_guide("40")[0] == "ADULT"
+    assert npcs.age_guide("80")[0] == "ELDER"
+    assert npcs.age_guide("unknown") is None
+
+
+def test_saved_ages_become_plain_years():
+    from cogs.rpg_system.utils import sanitize_age
+    assert sanitize_age("about thirteen") == "13"
+    assert sanitize_age("ancient beyond counting")
+
+
+def test_mood_changes_keep_the_earlier_moods():
+    reg, key, _ = npcs.upsert({}, "Sella", attributes={"mood": "terrified, sobbing"}, now=T0)
+    reg, key, _ = npcs.upsert(reg, "Sella", attributes={"mood": "Terrified, sobbing"}, now=T0 + timedelta(minutes=1))
+    assert "mood_log" not in reg[key]["attributes"]  # same mood again: nothing to log
+    reg, key, _ = npcs.upsert(reg, "Sella", attributes={"mood": "shaky relief, clinging"}, now=T0 + timedelta(minutes=2))
+    reg, key, _ = npcs.upsert(reg, "Sella", attributes={"mood": "exhausted, quiet"}, now=T0 + timedelta(minutes=3))
+    a = reg[key]["attributes"]
+    assert a["mood"] == "exhausted, quiet"
+    assert npcs.recent_moods(a) == ["Terrified, sobbing", "shaky relief, clinging"]
+
+
+def test_mood_log_is_capped():
+    attrs = {}
+    for i in range(npcs.MOOD_KEEP + 5):
+        npcs.record_mood(attrs, f"mood {i}", T0)
+    assert len(attrs["mood_log"]) == npcs.MOOD_KEEP and attrs["mood"] == f"mood {npcs.MOOD_KEEP + 4}"

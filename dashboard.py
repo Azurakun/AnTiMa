@@ -400,7 +400,13 @@ def generate_campaign_document(thread_id: str):
             if attrs.get("goal"):
                 doc.append(f"Wants: {attrs['goal']}")
             doc.append(f"Appearance: {attrs.get('appearance', 'N/A')}")
+            if attrs.get("backstory"):
+                doc.append(f"Backstory: {attrs['backstory']}")
             doc.append(f"Personality: {attrs.get('personality', 'N/A')}")
+            if attrs.get("voice"):
+                doc.append(f"How they talk: {attrs['voice']}")
+            if attrs.get("mood"):
+                doc.append(f"Mood right now: {attrs['mood']}")
             doc.append(f"Summary: {n.get('details')}")
             doc.append(sub_separator)
 
