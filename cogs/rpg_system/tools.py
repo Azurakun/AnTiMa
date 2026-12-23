@@ -53,24 +53,32 @@ def roll_d20(check_type: str, difficulty: int, modifier: int = 0, stat_label: st
     success = total >= difficulty
     return f"Roll: {roll}, Total: {total}, DC: {difficulty}, Success: {success}"
 
-def update_environment(thread_id: str, time_str: str, weather: str, minutes_passed: int = 0):
-    """Updates the world's time and weather."""
+def update_environment(thread_id: str, time_str: str = None, weather: str = None, minutes_passed: int = 0):
+    """Updates the world's time and weather. What is not given stays as it was."""
     try:
-        rpg_world_state_collection.update_one(
-            {"thread_id": int(thread_id)},
-            {"$set": {
-                "environment.time": time_str,
-                "environment.weather": weather
-            }},
-            upsert=True
-        )
+        new = {k: v for k, v in (("environment.time", time_str), ("environment.weather", weather)) if v}
+        if new:
+            rpg_world_state_collection.update_one({"thread_id": int(thread_id)}, {"$set": new}, upsert=True)
         return f"System: Environment updated to Time: {time_str}, Weather: {weather}."
     except Exception as e:
         return f"System Error: {e}"
 
 def manage_story_log(thread_id: str, action: str, note: str, status: str = "pending"):
-    """Manages the ongoing story events or pending actions."""
+    """Adds a pending action, or updates the open one with the same title (settling it closes that entry)."""
     try:
+        status = "resolved" if str(status).strip().lower() in ("resolved", "done", "completed", "settled", "closed") else "pending"
+        doc = rpg_world_state_collection.find_one({"thread_id": int(thread_id)}, {"story_log": 1}) or {}
+        want = npcs.norm(action)
+        open_ids = [e.get("id") for e in doc.get("story_log") or [] if e.get("status") == "pending" and e.get("id")
+                    and want in (npcs.norm(e.get("action")), npcs.norm(e.get("id")))]
+        for eid in open_ids:
+            rpg_world_state_collection.update_one(
+                {"thread_id": int(thread_id), "story_log.id": eid},
+                {"$set": {"story_log.$.status": status, "story_log.$.note": note}})
+        if open_ids:
+            return f"System: Story log entry '{action}' is now {status}."
+        if status == "resolved":
+            return f"System: No open entry called '{action}'."
         log_entry = {
             "id": str(uuid.uuid4())[:8],
             "action": action,
@@ -86,6 +94,21 @@ def manage_story_log(thread_id: str, action: str, note: str, status: str = "pend
         return f"System: Story log updated with action '{action}'."
     except Exception as e:
         return f"System Error: {e}"
+
+def update_scene(thread_id: str, people: list = None, place: str = None, left: str = None,
+                 time: str = None, weather: str = None):
+    """Replaces the scene card: exactly where everyone is and in what state at the end of the last reply."""
+    keep = ("name", "position", "condition", "holding")
+    people = [{k: str(p[k]).strip()[:200] for k in keep
+               if p.get(k) and str(p[k]).strip(" .").lower() not in ("nothing", "none", "n/a")} for p in people or []
+              if isinstance(p, dict) and p.get("name")][:10]
+    scene = {k: v for k, v in (("place", str(place or "").strip()[:300]), ("people", people),
+                               ("left", str(left or "").strip()[:300])) if v}
+    if scene:
+        rpg_world_state_collection.update_one({"thread_id": int(thread_id)}, {"$set": {"scene": scene}}, upsert=True)
+    update_environment(thread_id, time, weather)
+    return "System: Scene updated."
+
 
 def _save_npcs(thread_id, before: dict, after: dict):
     """Writes only the NPC entries an update touched, so concurrent updates to others are kept."""
@@ -127,7 +150,8 @@ def merge_npcs(thread_id: str, keep_name: str, duplicate_name: str):
 
 
 NPC_FIELDS = ("details", "status", "attributes", "memory_add", "previous_name", "aliases", "name_known",
-              "descriptor", "relationship_change", "relationship_reason")
+              "descriptor", "relationship_change", "relationship_reason", "starting_relationship", "bonds",
+              "fear", "fear_reason")
 
 
 def update_world_entity(thread_id: str, category: str, name: str, details: str = None, status: str = None, attributes: dict = None, memory_add: str = None, age: str = None, **kwargs):
@@ -142,7 +166,8 @@ def update_world_entity(thread_id: str, category: str, name: str, details: str =
         category = str(category).lower()
 
         if category == "npc":
-            for k in ("goal", "faction", "location", "role", "personality", "voice", "mood", "backstory"):
+            for k in ("goal", "faction", "location", "role", "personality", "voice", "mood", "backstory",
+                      "languages", "does_not_know"):
                 if kwargs.get(k) not in (None, ""):
                     attributes[k] = kwargs.pop(k)
             extra = {k: kwargs[k] for k in NPC_FIELDS if k in kwargs and kwargs[k] is not None}
@@ -153,6 +178,8 @@ def update_world_entity(thread_id: str, category: str, name: str, details: str =
             if val is not None: attributes[key] = val
         attributes.pop("memory_add", None)
 
+        if category == "location":
+            status = str(status or "").strip().lower() or None
         safe_name = name.strip().replace('.', '_').replace('$', '')
         db_key = f"{category}s.{safe_name}"
         existing_data = (rpg_world_state_collection.find_one({"thread_id": int(thread_id)}, {db_key: 1}) or {}).get(category + "s", {}).get(safe_name, {})
@@ -164,9 +191,13 @@ def update_world_entity(thread_id: str, category: str, name: str, details: str =
             "status": status or existing_data.get("status") or "active",
             "last_updated": datetime.utcnow(), "attributes": new_attributes,
         }
-        rpg_world_state_collection.update_one(
-            {"thread_id": int(thread_id)}, {"$set": {db_key: update_payload}}, upsert=True
-        )
+        sets = {db_key: update_payload}
+        if category == "location" and update_payload["status"] == "active":
+            # The scene is in one place: entering it leaves every other one.
+            places = (rpg_world_state_collection.find_one({"thread_id": int(thread_id)}, {"locations": 1}) or {}).get("locations") or {}
+            sets.update({f"locations.{k}.status": "background" for k, v in places.items()
+                         if k != safe_name and isinstance(v, dict) and v.get("status") == "active"})
+        rpg_world_state_collection.update_one({"thread_id": int(thread_id)}, {"$set": sets}, upsert=True)
         return f"System: Updated {category} '{name.strip()}'."
     except Exception as e:
         return f"System Error: {e}"

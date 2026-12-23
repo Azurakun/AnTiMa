@@ -192,6 +192,16 @@ def usage_summary() -> dict[str, dict[str, int]]:
     return {k: dict(v) for k, v in _usage_totals.items()}
 
 
+# A provider sometimes accepts a call and never answers. Without a limit that froze a story turn for minutes.
+# Local models and reasoning are slow on purpose, so they get no limit.
+CALL_TIMEOUT = 60  # seconds
+
+
+def _call_timeout():
+    reasoning = os.environ.get("AI_REASONING", "").lower() in ("on", "true", "1")
+    return None if AI_PROVIDER == "ollama" or reasoning else CALL_TIMEOUT
+
+
 async def throttled_create(create_fn, max_retries: int = 2):
     """
     Wrap any client.chat.completions.create() call with the rate limiter.
@@ -220,9 +230,13 @@ async def throttled_create(create_fn, max_retries: int = 2):
     await _global_cooldown.wait()
     for attempt in range(max_retries + 1):
         try:
-            response = await create_fn()
+            response = await asyncio.wait_for(create_fn(), _call_timeout())
             record_usage(response, label)
             return response
+        except asyncio.TimeoutError:
+            if attempt:  # one more try is enough: the player is waiting
+                raise TimeoutError("the AI did not answer in time")
+            logger.warning(f"AI call gave no answer in {CALL_TIMEOUT}s, trying once more ({label})")
         except Exception as e:
             error_str = str(e)
             if "429" in error_str and attempt < max_retries:
@@ -426,7 +440,7 @@ async def _embed_with_backend(texts: list[str], model: str, api_key: str, base_u
         client = AsyncOpenAI(api_key=api_key, base_url=base_url, max_retries=1)
         _embed_clients[cache_key] = client
     response = await client.embeddings.create(model=model, input=[t[:EMBED_INPUT_CHARS] for t in texts])
-    vectors = [d.embedding for d in sorted(response.data, key=lambda d: d.index)]
+    vectors = [d.embedding for d in sorted(response.data, key=lambda d: d.index or 0)]  # Gemini sends None for 0
     if len(vectors) != len(texts):
         raise ValueError(f"{model} returned {len(vectors)} embeddings for {len(texts)} inputs")
     return vectors

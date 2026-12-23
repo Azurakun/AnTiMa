@@ -18,15 +18,17 @@ AnTiMa is organized into several modules, known as "cogs", each providing a dist
 
 The core of AnTiMa is its advanced AI chat functionality, designed for natural and engaging interaction.
 
--   **Contextual Memory**: The bot remembers past conversations with users to provide contextually aware responses.
--   **Adaptive Personality**: AnTiMa can analyze recent server conversations to learn the "vibe" and adapt its speaking style accordingly.
+-   **A Person, Not a Helpdesk**: AnTiMa has her own backstory, moods, opinions and feelings about each member. If someone sincerely asks, she says she's an AI.
+-   **Memory with Discretion**: She remembers members across servers and private messages, but only brings up things from elsewhere when that member does. Secrets stay secret, and if someone doesn't want to be recognised in a server, she takes it back.
+-   **Private Messages**: Members can DM her. Each member has a daily number of replies that grows as they get closer.
+-   **Knows Your Server**: She can learn a server's "vibe" from its public channels, and admins can describe it to her.
 -   **Proactive Chat**: Can be configured to initiate conversations periodically, keeping the community active.
 -   **Group Chat Awareness**: Can participate in general conversation in a designated channel, not just respond to mentions.
 -   **Slash Commands**:
-    -   `/ai forget`: Clears the bot's memory of your conversations.
+    -   `/ai forget`: Clears what she remembers about you, from here or everywhere.
     -   `/ai lore`: Shows what the bot has learned about your server.
     -   `/ai teach`: (Admin) Manually provide the bot with information about your server.
-    -   `/ai refresh`: (Admin) Force the bot to re-analyze the server's personality.
+    -   `/ai refresh`: (Admin) Have the bot re-read the public channels.
 
 ### ⚔️ Immersive RPG System
 

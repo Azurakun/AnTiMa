@@ -147,3 +147,75 @@ def test_mood_log_is_capped():
     for i in range(npcs.MOOD_KEEP + 5):
         npcs.record_mood(attrs, f"mood {i}", T0)
     assert len(attrs["mood_log"]) == npcs.MOOD_KEEP and attrs["mood"] == f"mood {npcs.MOOD_KEEP + 4}"
+
+
+def test_starting_relationship_applies_once_on_top_of_changes():
+    npcs_map, key, _ = npcs.upsert({}, "Ayaka", relationship_change=5, relationship_reason="Teased him")
+    npcs_map, key, _ = npcs.upsert(npcs_map, "Ayaka", starting_relationship=75)
+    a = npcs_map[key]["attributes"]
+    assert a["relationship"] == 80 and a["relationship_base"] == 75
+    assert a["relationship_log"][0]["change"] == 75
+    npcs_map, key, _ = npcs.upsert(npcs_map, "Ayaka", starting_relationship=10)  # only once
+    assert npcs_map[key]["attributes"]["relationship"] == 80
+    assert npcs.relationship_label(80) == "Trusted"
+
+
+def test_bonds_merge_by_name_and_show_with_known_names():
+    npcs_map, _, _ = npcs.upsert({}, "Ayaka", bonds=[{"with": "Ayaka's mother", "tie": "her mother", "closeness": 90,
+                                                      "how": "bickers fondly"}])
+    npcs_map, _, _ = npcs.upsert(npcs_map, "Ayaka", attributes={"bonds": [{"with": "ayaka's mother", "closeness": 70}]})
+    npcs_map, _, _ = npcs.upsert(npcs_map, "Ayaka's mother", bonds=[{"with": "Ayaka", "tie": "her daughter", "closeness": 95},
+                                                                   {"with": "Ayaka's mother", "tie": "self"}])
+    bonds = npcs_map["Ayaka"]["attributes"]["bonds"]
+    assert bonds == {"Ayaka's mother": {"tie": "her mother", "closeness": 70, "how": "bickers fondly"}}
+    assert list(npcs_map["Ayaka's mother"]["attributes"]["bonds"]) == ["Ayaka"]  # no bond with herself
+    npcs_map["Ayaka's mother"]["attributes"].update(name_known=False, descriptor="the woman at the stove")
+    assert npcs.bond_lines(npcs_map["Ayaka"], npcs_map) == [
+        "the woman at the stove: her mother, closeness +70, bickers fondly"]
+
+
+def test_narrator_sees_bonds():
+    from cogs.rpg_system.memory import RPGContextManager
+    npcs_map, _, _ = npcs.upsert({}, "Hollis", status="active",
+                                 bonds=[{"with": "The scarred man", "tie": "his boss", "closeness": 30, "how": "half-fears him"}])
+    lines, _ = RPGContextManager._format_npcs(npcs_map, [], "")
+    assert "BONDS WITH OTHERS:** The scarred man: his boss, closeness +30, half-fears him" in lines[0]
+
+
+def test_every_entity_field_in_the_tool_schema_reaches_the_tool():
+    from cogs.rpg_system import engine
+    tool = next(t for t in engine.RPG_SCRIBE_TOOLS if t["function"]["name"] == "update_world_entity")
+    assert set(tool["function"]["parameters"]["properties"]) <= engine.ENTITY_ARGS
+
+
+def test_timeline_works_out_years_ago_and_school_years():
+    lore = ("Azura Nakamoto is a 17-year-old boy who lost his parents at 10 years old. "
+            "Since then he has lived with the family of his childhood friend.")
+    backstory = "Lost both parents at 10 years old. They left him only an apartment and a black card."
+    note = npcs.timeline_note("Azura", None, [backstory, "High School Student", lore])
+    assert "Azura is 17." in note  # the "at 10 years old" event is not mistaken for his age
+    assert '"at 10" was 7 years ago' in note and "elementary school" in note
+    assert "at most 2 years ago" in note and "nothing from before Azura was 15" in note
+
+
+def test_timeline_is_empty_without_an_age_or_events():
+    assert npcs.timeline_note("Kai", None, ["A pilot."]) == ""
+    assert npcs.timeline_note("Kai", "30", ["Flies at 7am every day, aged 30 now."]) == ""
+    note = npcs.timeline_note("Mei", "13", ["A middle school girl who moved to Tokyo when she was 9."])
+    assert '"at 9" was 4 years ago' in note and "middle school" in note
+
+
+def test_timeline_and_date_rules_reach_the_game_master_and_scribe(monkeypatch):
+    from cogs.rpg_system import memory, prompts
+
+    class NoInventory:
+        def find_one(self, *a, **k):
+            return None
+
+    monkeypatch.setattr(memory, "rpg_inventory_collection", NoInventory())
+    session = {"lore": "A 17-year-old high school student who lost his parents at 10.",
+               "player_stats": {"1": {"name": "Azura", "class": "High School Student"}}}
+    text = memory.RPGContextManager._format_player_profiles(object.__new__(memory.RPGContextManager), session)
+    assert "Timeline" in text and "7 years ago" in text
+    assert "THE NUMBERS ADD UP" in prompts.SYSTEM_PRIME and "ONE OF A KIND STAYS ONE" in prompts.SYSTEM_PRIME
+    assert "never the parents' age" in prompts.SCRIBE_ANALYSIS

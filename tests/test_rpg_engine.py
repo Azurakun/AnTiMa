@@ -20,7 +20,7 @@ def make_session(total_turns=3):
             str(ALICE): {"name": "Alice", "hp": 80, "max_hp": 100, "mp": 20, "max_mp": 50},
             str(BOB): {"name": "Bob", "hp": 35, "max_hp": 100, "mp": 50, "max_mp": 50},
         },
-        "turn_history": [],
+        "turn_history": [], "world_card": "Money: copper bits.",
     }
 
 
@@ -110,7 +110,11 @@ def rig(monkeypatch):
         save_turn=lambda *a, **k: None,
         snapshot_world_state=snapshot,
     )
-    eng = RPGEngine(bot=SimpleNamespace(loop=SimpleNamespace(create_task=lambda coro: coro.close())),
+    def create_task(coro):
+        coro.close()
+        return SimpleNamespace(done=lambda: True, add_done_callback=lambda fn: None)
+
+    eng = RPGEngine(bot=SimpleNamespace(loop=SimpleNamespace(create_task=create_task)),
                     memory_manager=memory)
 
     async def fake_send_narrative(*args, **kwargs):
@@ -165,7 +169,7 @@ def test_status_shows_only_the_owner(rig):
 
     user_prompt = state["calls"][0][1]["content"]
     lines = [line for line in user_prompt.splitlines() if line.startswith("[PLAYER")]
-    assert lines == ["[PLAYER: Alice - HP 80/100 | MP 20/50]"]
+    assert len(lines) == 1 and lines[0].startswith("[PLAYER: Alice - HP 80/100 | MP 20/50]")
     assert "Bob" not in user_prompt
 
 
@@ -248,3 +252,44 @@ def test_one_huge_paragraph_is_cut_between_words():
 ])
 def test_action_words_match_whole_words(text, action):
     assert bool(RPGEngine._ACTION_WORDS.search(text.lower())) is action
+
+
+def test_failed_turns_show_a_short_clear_message():
+    from cogs.rpg_system.engine import player_error_message
+
+    class Err(Exception):
+        def __init__(self, status, text):
+            super().__init__(text)
+            self.status_code = status
+
+    msg = player_error_message(Err(402, "This request requires more credits " + "x" * 9000))
+    assert "out of credits" in msg and len(msg) < 400
+    assert "rate limit" in player_error_message(Err(429, "slow down"))
+    assert len(player_error_message(Exception("y" * 9000))) < 400
+
+
+@pytest.mark.parametrize("junk", ['<tool_call>\n{"name": "recall_memory"}\n</tool_call>', "<thinking>\nThe player means",
+                                  '{"thread_id": "1", "time_str": "08:12"}', '<\uff5cDSML\uff5c parameter name="x">npc'])
+def test_raw_tool_code_never_reaches_the_player(rig, junk):
+    eng, state = rig
+    state["replies"] = [model_reply(junk), model_reply(narrative("Mia looks up."))]
+    channel = FakeChannel()
+    asyncio.run(eng.process_turn(channel, "Alice: hi", user=SimpleNamespace(id=ALICE, name="Alice")))
+    assert "No tool" in state["calls"][1][-1]["content"]
+
+
+def test_plain_story_text_is_accepted_without_the_tags():
+    from cogs.rpg_system.utils import is_story_reply, parse_narrative_response
+    assert is_story_reply("Mia looks up.") and is_story_reply(narrative("Hi.")) and not is_story_reply("")
+    assert parse_narrative_response("<narrative>\nMia looks up.")[0] == "Mia looks up."
+
+
+def test_a_reroll_hint_has_the_last_word(rig):
+    eng, state = rig
+    state["replies"] = [model_reply(narrative("Mia nods."))] * 2
+    user = SimpleNamespace(id=ALICE, name="Alice")
+    asyncio.run(eng._process_turn_locked(FakeChannel(), "Alice: hi", user, True, None, hint="shorter", rejected="word " * 200))
+    sent = state["calls"][0][-1]["content"]
+    assert sent.endswith("shorter") and "about 100 words" in sent
+    asyncio.run(eng._process_turn_locked(FakeChannel(), "Alice: hi", user, True, None))
+    assert "ABOVE ALL" not in state["calls"][1][-1]["content"]

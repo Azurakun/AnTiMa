@@ -3,6 +3,8 @@ from fastapi import FastAPI, WebSocket, Request, HTTPException, Response
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
+from bson import ObjectId
+from bson.errors import InvalidId
 import uvicorn
 import asyncio
 import time
@@ -17,7 +19,7 @@ import traceback
 import html
 from urllib.parse import parse_qs
 from datetime import datetime, timedelta
-from collections import namedtuple
+from types import SimpleNamespace
 
 from utils.db import (
     live_activity_collection, 
@@ -30,21 +32,25 @@ from utils.db import (
     web_actions_collection,
     rpg_world_state_collection,
     rpg_vector_memory_collection,
+    ai_hybrid_memories_collection,
     ai_personal_memories_collection,
-    ai_global_memories_collection,
+    antima_mind_collection,
+    antima_people_collection,
+    guild_snapshots_collection,
     db 
 )
 from cogs.rpg_system.config import SCENARIOS, PREMADE_CHARACTERS
 from cogs.ai_chat.prompts import SYSTEM_PROMPT
-from cogs.ai_chat.memory_handler import load_user_memories, load_global_memories, summarize_and_save_memory
+from cogs.ai_chat import memory_handler as chat_memory, mind
 from cogs.rpg_system import tools as rpg_tools, npcs as rpg_npcs
 from utils import web_auth
+from utils.timezone_manager import get_local_datetime
 from utils.interactions import record_web_exchange
 from utils import dashboard_stats
 
 web_chat_sessions_collection = db["web_chat_sessions"]
+background_tasks = set()  # keeps running tasks from being garbage collected
 web_identities_collection = db["web_identities"]  # Claimed web user IDs (one per browser identity)
-WebUserMock = namedtuple("WebUserMock", ["id", "name"])
 
 # --- WEB DATA MODELS ---
 
@@ -203,6 +209,10 @@ class ManageEntityRequest(BaseModel):
     action: str  # 'add', 'edit', 'delete'
     original_name: str | None = None 
     data: dict | None = None 
+
+class ManageLoreRequest(BaseModel):
+    thread_id: str
+    lore: str
 
 class ManageLogRequest(BaseModel):
     thread_id: str
@@ -393,7 +403,7 @@ def generate_campaign_document(thread_id: str):
                 doc.append(f"Also called: {', '.join(map(str, attrs['aliases']))}")
             doc.append(f"Status: {n.get('status', 'background')} | Role: {attrs.get('role', 'Character')} | Faction: {attrs.get('faction', 'None')}")
             doc.append(f"Gender: {attrs.get('gender', '?')} | Age: {attrs.get('age', '?')} | Race: {attrs.get('race', '?')}")
-            rel = int(attrs.get("relationship") or 0)
+            rel = rpg_npcs.relationship_value(attrs.get("relationship"))
             doc.append(f"Feels about the player: {rpg_npcs.relationship_label(rel)} ({rel:+d})")
             for e in (attrs.get("relationship_log") or [])[-5:]:
                 doc.append(f"  {e.get('change', 0):+d}: {e.get('reason', '')}")
@@ -708,6 +718,26 @@ async def manage_log(req: ManageLogRequest):
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=500)
 
+MAX_LORE = 20_000  # characters; it is sent to the AI every turn
+
+
+@app.post("/api/rpg/manage/lore")
+async def manage_lore(req: ManageLoreRequest):
+    """Corrects the campaign's premise. The game master and the Scribe read it fresh every turn."""
+    lore = (req.lore or "").strip()
+    if not lore:
+        return JSONResponse({"error": "Lore cannot be empty"}, status_code=400)
+    if len(lore) > MAX_LORE:
+        return JSONResponse({"error": f"Lore is {len(lore):,} characters long; the limit is {MAX_LORE:,}"}, status_code=400)
+    try:
+        tid = int(req.thread_id)
+        res = await run_sync_db(lambda: rpg_sessions_collection.update_one({"thread_id": tid}, {"$set": {"lore": lore}}))
+        if not res.matched_count:
+            return JSONResponse({"error": "Campaign not found"}, status_code=404)
+        return JSONResponse({"status": "updated"})
+    except Exception as e:
+        return JSONResponse({"error": str(e)}, status_code=500)
+
 @app.get("/rpg/inspect/{thread_id}", response_class=HTMLResponse)
 async def inspect_rpg_page(request: Request, thread_id: str):
     return templates.TemplateResponse(request=request, name="memory_inspector.html", context={"thread_id": thread_id})
@@ -866,7 +896,8 @@ async def clear_chat(request: Request):
     uid = get_web_uid(request)
     try:
         await run_sync_db(lambda: web_chat_sessions_collection.delete_one({"user_id": uid}))
-        await run_sync_db(lambda: ai_personal_memories_collection.delete_many({"user_id": uid, "guild_id": 999999}))
+        await run_sync_db(chat_memory.forget, user_id=uid)
+        await run_sync_db(mind.forget_person, uid)
         return JSONResponse({"status": "cleared"})
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=500)
@@ -886,23 +917,21 @@ async def send_chat_message(req: WebChatMessageRequest, request: Request):
             }
             await run_sync_db(lambda: web_chat_sessions_collection.insert_one(session))
 
-        personal_mem = await load_user_memories(uid, 999999, limit=5)
-        global_mem = await load_global_memories(limit=5)
-
-        context_text = ""
-        if personal_mem:
-            context_text += f"\n\n### YOUR MEMORIES OF THE USER:\n{personal_mem}"
-        if global_mem:
-            context_text += f"\n\n### GLOBAL MEMORIES / WORLD FACTS:\n{global_mem}"
-
-        system_content = SYSTEM_PROMPT + context_text
-        messages = [{"role": "system", "content": system_content}]
-
+        from cogs.ai_chat import response_handler as chat
+        place = chat_memory.Place(chat_memory.WEB, uid, f"web-{uid}", "web chat")
+        person, mood, me, mem = await asyncio.gather(
+            mind.get_person(uid, req.user_name), mind.get_mood(place), mind.get_self(),
+            chat_memory.recall(uid, place, None, req.message))
+        speaker = SimpleNamespace(name=req.user_name, person=person, mem=mem, extra=[])
         history_msgs = session.get("messages", [])[-10:]
-        for m in history_msgs:
-            messages.append({"role": m["role"], "content": m["content"]})
-
-        user_content = [{"type": "text", "text": f"User {req.user_name} says: \"{req.message}\"."}]
+        hers = [m["content"] for m in history_msgs if m["role"] == "assistant"]
+        notes = chat.build_notes(
+            place, await run_sync_db(get_local_datetime, uid), mood, me, [speaker], text=req.message,
+            direction=["your last message was a question, so don't ask one this time."] if hers and hers[-1].rstrip().endswith("?") else [])
+        messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+        messages += [{"role": m["role"], "content": m["content"]} for m in history_msgs]
+        user_content = [{"type": "text", "text": f"{notes}\n\nNew messages:\n{req.user_name} (just now): {req.message}\n\n"
+                                                 "Write what you send now, only the message itself."}]
 
         if req.image_base64 and req.mime_type:
             b64_str = req.image_base64
@@ -914,16 +943,8 @@ async def send_chat_message(req: WebChatMessageRequest, request: Request):
             })
 
         messages.append({"role": "user", "content": user_content})
-
-        current_topic = None
-        words = [w for w in req.message.split() if len(w) > 3 and w.isalpha()]
-        if words:
-            current_topic = " ".join(words[:5])
-
-        from cogs.ai_chat.response_handler import _send_and_handle_tool_loop
-        final_text, updated_messages = await _send_and_handle_tool_loop(
-            messages, message_channel=None, current_topic=current_topic
-        )
+        parts, gif_search = chat.split_reply(await chat._send_and_handle_tool_loop(messages))
+        final_text = " ||| ".join(parts)
 
         processed_text = re.sub(
             r"\[MENTION: (.+?)\]",
@@ -932,15 +953,11 @@ async def send_chat_message(req: WebChatMessageRequest, request: Request):
         )
 
         gif_url = None
-        gif_match = re.search(r"\[GIF: (.+?)\]", processed_text)
-        if gif_match:
-            search_term = gif_match.group(1).strip()
-            processed_text = processed_text.replace(gif_match.group(0), "").strip()
-            if random.random() < 0.5:
-                import aiohttp
-                async with aiohttp.ClientSession() as client_session:
-                    from cogs.ai_chat.utils import get_gif_url
-                    gif_url = await get_gif_url(client_session, search_term)
+        if gif_search and random.random() < chat.GIF_CHANCE:
+            import aiohttp
+            async with aiohttp.ClientSession() as client_session:
+                from cogs.ai_chat.utils import get_gif_url
+                gif_url = await get_gif_url(client_session, gif_search)
 
         timestamp = datetime.utcnow().isoformat()
         await run_sync_db(lambda: web_chat_sessions_collection.update_one(
@@ -959,10 +976,14 @@ async def send_chat_message(req: WebChatMessageRequest, request: Request):
         language = (request.headers.get("accept-language") or "").split(",")[0].strip() or None
         await run_sync_db(record_web_exchange, uid, req.user_name, 1, 1 + (1 if gif_url else 0), reply_ms, language)
 
-        msg_count = len(session.get("messages", [])) + 2
-        if msg_count % 5 == 0:
-            user_mock = WebUserMock(id=uid, name=req.user_name)
-            asyncio.create_task(summarize_and_save_memory(None, user_mock, 999999, updated_messages))
+        await mind.met(person, req.user_name, place)
+        earlier = session.get("messages", [])
+        if (len(earlier) // 2 + 1) % 3 == 0:  # every third exchange: what she'll remember and feel
+            recent = [*earlier[-4:], {"role": "user", "content": req.message}, {"role": "assistant", "content": processed_text}]
+            task = asyncio.create_task(mind.reflect(place, [
+                {"user_id": uid if m["role"] == "user" else None, "name": req.user_name, "text": m["content"], "id": None} for m in recent], public=False))
+            background_tasks.add(task)
+            task.add_done_callback(background_tasks.discard)
 
         return JSONResponse({
             "role": "assistant",
@@ -973,6 +994,125 @@ async def send_chat_message(req: WebChatMessageRequest, request: Request):
     except Exception as e:
         traceback.print_exc()
         return JSONResponse({"error": str(e)}, status_code=500)
+
+
+# --- HER MIND (admin) ---
+
+class MindChange(BaseModel):
+    action: str  # 'edit_opinion', 'delete_opinion', 'edit_fact', 'delete_fact', 'reset_mood', 'delete_memory', 'delete_memories', 'remove_mark'
+    id: str = ""
+    user_id: str = ""
+    text: str = ""
+
+
+def _place_names() -> dict[int, str]:
+    names = {int(g["_id"]): g.get("name") for g in guild_snapshots_collection.find({}, {"name": 1})}
+    return {**names, chat_memory.DM: "Private messages", chat_memory.WEB: "Web chat"}
+
+
+def _utc_iso(ts):
+    return ts.replace(tzinfo=None).isoformat() + "Z" if ts else None
+
+
+def _feeling(doc: dict | None, private: bool = False) -> dict | None:
+    if not doc or not doc.get("feeling"):
+        return None
+    return {"feeling": doc["feeling"], "strength": mind.strength_now(doc), "at": _utc_iso(doc.get("at")),
+            "reason": "" if private else doc.get("reason", "")}
+
+
+def _mind_overview() -> dict:
+    week_ago = datetime.utcnow() - timedelta(days=7)
+    me = antima_mind_collection.find_one({"_id": "self"}) or {}
+    # Moods from private messages stay private.
+    moods = antima_mind_collection.find({"kind": "mood", "place_id": {"$nin": [chat_memory.DM, chat_memory.WEB]}}).sort("at", -1)
+    return {
+        "moods": [{"id": m["_id"], "name": m.get("name"), **_feeling(m),
+                   "log": [{"at": _utc_iso(x["at"]), "feeling": x["feeling"], "strength": x["strength"]}
+                           for x in m.get("log", []) if x["at"].replace(tzinfo=None) > week_ago]} for m in moods],
+        "opinions": [{**o, "at": _utc_iso(o.get("at"))} for o in reversed(me.get("opinions") or [])],
+        "facts": [{**f, "at": _utc_iso(f.get("at"))} for f in reversed(me.get("facts") or [])],
+    }
+
+
+def _mind_people(q: str) -> list[dict]:
+    query = {"closeness": {"$exists": True}}
+    if q:
+        query["name"] = {"$regex": re.escape(q), "$options": "i"}
+    out = []
+    for p in antima_people_collection.find(query).sort("last_chat", -1).limit(100):
+        place, latest = max((p.get("feelings") or {}).items(), key=lambda kv: kv[1]["at"], default=(None, None))
+        out.append({"id": str(p["_id"]), "name": p.get("name"), "closeness": p.get("closeness"), "trust": p.get("trust"),
+                    "feeling": _feeling(latest, place in ("0", str(chat_memory.WEB))), "marks": len(p.get("hidden") or []), "last_chat": _utc_iso(p.get("last_chat"))})
+    return out
+
+
+def _mind_person(user_id: int) -> dict | None:
+    p = antima_people_collection.find_one({"_id": user_id})
+    if not p:
+        return None
+    names = _place_names()
+    name = lambda pid: names.get(int(pid)) or f"Server {pid}"  # noqa: E731
+    memories = []
+    for m in chat_memory._all_memories(user_id):
+        private = "secret" if m.get("secret") else "private" if m.get("guild_id") in (chat_memory.DM, chat_memory.WEB) else None
+        # The text of secrets and private messages never leaves the server.
+        memories.append({"id": str(m["_id"]), "text": None if private else m.get("memory"), "private": private,
+                         "from": name(m.get("guild_id") or 0), "at": _utc_iso(m.get("timestamp"))})
+    left = mind.replies_left(p)
+    replies = p.get("replies") or {}
+    limit = replies["limit"] if replies.get("day") == mind._today(user_id) else mind.daily_limit(p)
+    return {"id": str(user_id), "name": p.get("name"), "closeness": p.get("closeness", 10), "trust": p.get("trust", 50),
+            "last_chat": _utc_iso(p.get("last_chat")), "replies_used": limit - left, "replies_limit": limit,
+            "feelings": [{"place": name(k), **_feeling(v, int(k) in (chat_memory.DM, chat_memory.WEB))} for k, v in (p.get("feelings") or {}).items()],
+            "marks": [{"id": f"{a}:{b}", "places": [name(a), name(b)]} for a, b in p.get("hidden") or []], "memories": memories}
+
+
+def _mind_change(data: MindChange) -> bool:
+    if data.action in ("edit_opinion", "delete_opinion", "edit_fact", "delete_fact"):
+        verb, kind = data.action.split("_")
+        field, key = ("opinions", "view") if kind == "opinion" else ("facts", "text")
+        text = data.text.strip()[:160]
+        if verb == "edit" and not text:
+            return False
+        change = {"$set": {f"{field}.$.{key}": text}} if verb == "edit" else {"$pull": {field: {"id": data.id}}}
+        return antima_mind_collection.update_one({"_id": "self", f"{field}.id": data.id}, change).matched_count > 0
+    if data.action == "reset_mood":
+        return data.id.startswith("mood:") and antima_mind_collection.update_one({"_id": data.id}, {"$set": {"strength": 0, "reason": ""}}).matched_count > 0
+    uid = int(data.user_id)
+    if data.action == "delete_memories":
+        return chat_memory.forget(user_id=uid) > 0
+    if data.action == "delete_memory":
+        query = {"_id": ObjectId(data.id), "user_id": uid}
+        doc = ai_hybrid_memories_collection.find_one(query) or ai_personal_memories_collection.find_one(query)
+        # By text: older memories were saved in two lists.
+        return bool(doc) and chat_memory.forget(user_id=uid, guild_id=doc.get("guild_id"), memory=doc["memory"]) > 0
+    if data.action == "remove_mark":
+        pair = [int(x) for x in data.id.split(":")]
+        return antima_people_collection.update_one({"_id": uid}, {"$pull": {"hidden": pair}}).modified_count > 0
+    return False
+
+
+@app.get("/api/mind")
+async def mind_overview():
+    return JSONResponse(await run_sync_db(_mind_overview))
+
+@app.get("/api/mind/people")
+async def mind_people(q: str = ""):
+    return JSONResponse(await run_sync_db(_mind_people, q.strip()[:60]))
+
+@app.get("/api/mind/people/{user_id}")
+async def mind_person(user_id: int):
+    person = await run_sync_db(_mind_person, user_id)
+    return JSONResponse(person or {"error": "She doesn't know this person"}, status_code=200 if person else 404)
+
+@app.post("/api/mind/change")
+async def mind_change(data: MindChange):
+    try:
+        done = await run_sync_db(_mind_change, data)
+    except (ValueError, InvalidId):
+        done = False
+    return JSONResponse({"status": "Saved"} if done else {"error": "Not found. Reload the page and try again."}, status_code=200 if done else 404)
 
 
 # --- CONTROL ROUTES ---

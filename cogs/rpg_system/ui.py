@@ -1,82 +1,54 @@
 # cogs/rpg_system/ui.py
 from __future__ import annotations
 import discord
-import functools
 import uuid
 from datetime import datetime
-from typing import TYPE_CHECKING
 
 from utils.db import rpg_web_tokens_collection
 
-if TYPE_CHECKING:
-    from .engine import RPGEngine
+# --- STORY REPLY BUTTONS ---
+class RerollModal(discord.ui.Modal, title="Reroll this reply"):
+    hint = discord.ui.TextInput(
+        label="What should change? (optional)", style=discord.TextStyle.paragraph, required=False, max_length=300,
+        placeholder='"shorter", "less talk", "he should be scared". Leave empty to just try again.')
 
-# --- STANDARD GAME UI (FALLBACK) ---
-class RPGGameView(discord.ui.View):
-    def __init__(self, cog, thread_id: int):
-        super().__init__(timeout=None) # Persists indefinitely until replaced
-        self.cog = cog
-        self.thread_id = thread_id
-
-    @discord.ui.button(label="Reroll Turn", style=discord.ButtonStyle.secondary, emoji="🎲", custom_id="rpg_reroll_btn")
-    async def reroll_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        # The logic for rerolling is handled back in the main cog.py to keep UI clean
-        await self.cog.reroll_turn_callback(interaction, self.thread_id)
-
-
-# --- DYNAMIC ACTION UI ---
-class DynamicActionView(discord.ui.View):
-    def __init__(self, engine: RPGEngine, channel: discord.Thread, user: discord.Member, actions: list[str]):
-        super().__init__(timeout=300)  # 5 minute timeout for the buttons
-        self.engine = engine
-        self.channel = channel
-        self.user = user
-        self.message = None
-
-        # Dynamically create a button for each action proposed by the AI
-        for action_text in actions:
-            label = action_text if len(action_text) <= 80 else action_text[:77] + "..."
-            button = discord.ui.Button(label=label, style=discord.ButtonStyle.secondary, custom_id=f"rpg_action_{action_text[:30]}")
-            
-            # Use a partial to "freeze" the action_text for the callback
-            button.callback = functools.partial(self.action_callback, action=action_text)
-            self.add_item(button)
-
-    async def action_callback(self, interaction: discord.Interaction, action: str):
-        if self.user and interaction.user.id != self.user.id:
-            return await interaction.response.send_message("⚠️ Only the adventure's player can choose.", ephemeral=True)
+    async def on_submit(self, interaction: discord.Interaction):
         await interaction.response.defer()
+        await interaction.client.get_cog("RPGAdventureCog").reroll_turn(interaction, self.hint.value.strip())
 
-        # Disable buttons on the original message to prevent double-clicks
-        for item in self.children:
-            item.disabled = True
-        try:
-            await interaction.edit_original_response(view=self)
-        except discord.NotFound:
-            pass
-        
-        self.stop()
 
-        # The user's choice is posted as a new message for clarity in the chat log
-        await self.channel.send(f"**{interaction.user.display_name}** chose to: *{action}*")
+class RerollButton(discord.ui.Button):
+    def __init__(self, row=None):
+        super().__init__(label="Reroll", style=discord.ButtonStyle.secondary, emoji="🎲", custom_id="rpg_reroll_btn", row=row)
 
-        # Re-construct the prompt and send it to the engine
-        prompt = f"{interaction.user.name}: {action}"
-        await self.engine.process_turn(
-            channel=self.channel,
-            prompt=prompt,
-            user=interaction.user,
-            message_id=None
-        )
+    async def callback(self, interaction: discord.Interaction):
+        await interaction.response.send_modal(RerollModal())
 
-    async def on_timeout(self):
-        for item in self.children:
-            item.disabled = True
-        if self.message:
-            try:
-                await self.message.edit(view=self)
-            except discord.NotFound:
-                pass
+
+class StoryButton(discord.ui.Button):
+    """A suggested action, or Previous / Next version."""
+    async def callback(self, interaction: discord.Interaction):
+        await interaction.response.defer()
+        cog = interaction.client.get_cog("RPGAdventureCog")
+        if self.custom_id.startswith("rpg_action_"):
+            await cog.choose_action(interaction, self.custom_id)
+        else:
+            await cog.switch_version(interaction, -1 if self.custom_id == "rpg_prev_btn" else 1)
+
+
+class StoryView(discord.ui.View):
+    """The buttons under a story reply: suggested actions, the versions a reroll left behind, and Reroll.
+    They never expire: the buttons hold no data, everything they need is saved with the turn. The cog registers
+    one full copy at startup, which answers clicks on messages from before a restart."""
+    def __init__(self, actions=(), shown=0, total=1):
+        super().__init__(timeout=None)
+        for i, text in enumerate(actions[:5]):  # one row holds five
+            self.add_item(StoryButton(label=text if len(text) <= 80 else text[:77] + "...", custom_id=f"rpg_action_{i}", row=0))
+        if total > 1:
+            self.add_item(StoryButton(label="Previous", emoji="◀️", custom_id="rpg_prev_btn", row=1, disabled=shown == 0))
+            self.add_item(discord.ui.Button(label=f"{shown + 1}/{total}", custom_id="rpg_version", row=1, disabled=True))
+            self.add_item(StoryButton(label="Next", emoji="▶️", custom_id="rpg_next_btn", row=1, disabled=shown == total - 1))
+        self.add_item(RerollButton(row=1))
 
 
 # --- ADVENTURE SETUP UI ---

@@ -1,28 +1,27 @@
 # cogs/ai_chat/cog.py
+import asyncio
+import logging
+import random
+import re
+import time
+from datetime import datetime, timedelta, timezone
+
+import aiohttp
 import discord
 from discord import app_commands
 from discord.ext import commands, tasks
-import logging
-import os
-import random
-import asyncio
-from datetime import datetime, timedelta, timezone
-import aiohttp
-import collections
-import functools
 
 from utils.db import (
-    ai_config_collection, ai_personal_memories_collection,
+    ai_config_collection, ai_global_memories_collection, antima_mind_collection, antima_people_collection,
     server_lore_collection, rpg_sessions_collection, web_actions_collection
 )
 from utils.ai_client import get_client  # Ensures client is ready at import time
+from utils.timezone_manager import get_local_datetime
 
-from .prompts import SYSTEM_PROMPT
-from .response_handler import should_bot_respond_ai_check, process_message_batch, handle_single_user_response
-from .proactive_chat import _initiate_conversation
-from .personality_updater import personality_update_loop, update_guild_personality
+from . import memory_handler as memory, mind
+from .proactive_chat import maybe_start_dm, start_chat, start_in_server
+from .response_handler import answer_batch
 from .server_context_learner import update_server_lore_summary
-from .utils import perform_web_search, identify_visual_content
 from cogs.rpg_system.quickstart import looks_like_rpg_setup
 
 logger = logging.getLogger(__name__)
@@ -32,13 +31,10 @@ class AIChatCog(commands.Cog, name="AIChat"):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.http_session = aiohttp.ClientSession()
-        self.message_batches = {}
-        self.batch_timers = {}
-        self.BATCH_DELAY = 5
-        self.ignored_messages = collections.deque(maxlen=500)
-        self.user_cooldowns = {}  # {user_id: last_response_timestamp}
-        self.memory_counters = {}  # {"userid_channelid": count} for throttled memory saving
-        self.USER_COOLDOWN = 5  # seconds between responses per user
+        self.pending = {}  # channel id -> messages waiting until people finish typing
+        self.locks = {}    # channel id -> lock, so she writes one reply at a time per channel
+        self.talks = {}    # channel id -> the conversation so far, written up when it goes quiet
+        self.linked = set()  # members who may not want to be recognised where she just recognised them
 
         # Verify the API client can be created (raises EnvironmentError if GEMINI_API_KEY is missing)
         try:
@@ -50,19 +46,21 @@ class AIChatCog(commands.Cog, name="AIChat"):
             self._ai_ready = False
 
         self.proactive_chat_loop.start()
-        # self.server_lore_update_loop.start()  # Disabled to prevent API quota exhaustion
         self.check_reload_requests.start()
+
+    async def cog_load(self):
+        self.linked = set(await self.run_db(antima_people_collection.distinct, "_id", {"links.0": {"$exists": True}}))
 
     def cog_unload(self):
         self.proactive_chat_loop.cancel()
-        if self.server_lore_update_loop.is_running():
-            self.server_lore_update_loop.cancel()
         self.check_reload_requests.cancel()
+        for waiting in [*self.pending.values(), *self.talks.values()]:
+            if waiting["timer"]:
+                waiting["timer"].cancel()
         self.bot.loop.create_task(self.http_session.close())
 
     async def run_db(self, func, *args, **kwargs):
-        partial_func = functools.partial(func, *args, **kwargs)
-        return await self.bot.loop.run_in_executor(None, partial_func)
+        return await asyncio.to_thread(func, *args, **kwargs)
 
     def _calculate_next_chat_time(self, frequency: str = "normal") -> datetime | None:
         if frequency == "disabled":
@@ -95,22 +93,6 @@ class AIChatCog(commands.Cog, name="AIChat"):
 
     @check_reload_requests.before_loop
     async def before_check_reload_requests(self):
-        await self.bot.wait_until_ready()
-
-    @tasks.loop(hours=4)
-    async def server_lore_update_loop(self):
-        for guild in self.bot.guilds:
-            try:
-                config = await self.run_db(ai_config_collection.find_one, {"_id": str(guild.id)})
-                if config and config.get("bot_disabled", False):
-                    continue
-                await update_server_lore_summary(guild)
-                await asyncio.sleep(5)
-            except Exception as e:
-                logger.error(f"Error updating lore for {guild.id}: {e}")
-
-    @server_lore_update_loop.before_loop
-    async def before_server_lore_update_loop(self):
         await self.bot.wait_until_ready()
 
     @tasks.loop(minutes=1)
@@ -147,6 +129,10 @@ class AIChatCog(commands.Cog, name="AIChat"):
 
                     if now < next_time:
                         continue
+                    if freq != "testing" and mind.is_quiet_hour((await asyncio.to_thread(get_local_datetime, 0)).hour):
+                        await self.run_db(ai_config_collection.update_one, {"_id": guild_id},
+                                          {"$set": {"next_chat_time": self._calculate_next_chat_time(freq)}})
+                        continue
 
                     guild = self.bot.get_guild(int(guild_id))
                     channel = self.bot.get_channel(int(config.get('channel')))
@@ -167,23 +153,7 @@ class AIChatCog(commands.Cog, name="AIChat"):
                         except Exception:
                             pass
 
-                    recent_users = await self.run_db(
-                        ai_personal_memories_collection.distinct, "user_id", {"guild_id": int(guild_id)}
-                    )
-                    target_user = None
-                    if recent_users:
-                        for uid in recent_users:
-                            mem = guild.get_member(uid)
-                            if mem and not mem.bot:
-                                target_user = mem
-                                break
-                    if not target_user:
-                        online_members = [m for m in guild.members if not m.bot and m.status != discord.Status.offline]
-                        if online_members:
-                            target_user = random.choice(online_members)
-
-                    if target_user:
-                        await _initiate_conversation(self, channel, target_user)
+                    await start_in_server(self, guild, channel, config)
 
                     new_next_time = self._calculate_next_chat_time(freq)
                     if new_next_time:
@@ -193,9 +163,10 @@ class AIChatCog(commands.Cog, name="AIChat"):
                             {"$set": {"next_chat_time": new_next_time}}
                         )
                 except Exception:
-                    continue
+                    logger.exception(f"Could not start a chat in {config.get('_id')}")
+            await maybe_start_dm(self)
         except Exception:
-            pass
+            logger.exception("Proactive chat loop failed")
 
     @proactive_chat_loop.before_loop
     async def before_proactive_chat_loop(self):
@@ -206,31 +177,46 @@ class AIChatCog(commands.Cog, name="AIChat"):
 
     @ai_group.command(name="forget", description="Clear AI memory.")
     @app_commands.choices(scope=[
-        app_commands.Choice(name="My Memories", value="personal"),
+        app_commands.Choice(name="About me, from here", value="personal"),
+        app_commands.Choice(name="Everything about me, everywhere", value="everywhere"),
         app_commands.Choice(name="Server Memories (Admin)", value="guild")
     ])
     async def ai_forget(self, interaction: discord.Interaction, scope: str):
-        if scope == 'guild' and not interaction.user.guild_permissions.manage_guild:
+        if scope == 'guild' and not (interaction.guild and interaction.user.guild_permissions.manage_guild):
             return await interaction.response.send_message("❌ Admin permission required.", ephemeral=True)
 
         await interaction.response.defer(ephemeral=True)
+        here, uid = interaction.guild_id or memory.DM, interaction.user.id
+        # Conversations that aren't written up yet would bring the memories back.
+        for cid, talk in list(self.talks.items()):
+            if (talk["place"].id == here or scope == "everywhere") and (scope == "guild" or any(x["user_id"] == uid for x in talk["lines"])):
+                talk["timer"].cancel()
+                del self.talks[cid]
         if scope == 'guild':
-            await self.run_db(ai_personal_memories_collection.delete_many, {"guild_id": interaction.guild_id})
+            await self.run_db(memory.forget, guild_id=here)
+            await self.run_db(ai_global_memories_collection.delete_many, {"guild_id": here})
+            await self.run_db(antima_mind_collection.delete_one, {"_id": f"mood:{here}"})
+            done = "everything I remembered about this server and the people in it"
+        elif scope == 'everywhere':
+            await self.run_db(memory.forget, user_id=uid)
+            await self.run_db(mind.forget_person, uid)
+            done = "everything I remembered about you, in every server and in private messages"
         else:
-            await self.run_db(
-                ai_personal_memories_collection.delete_many,
-                {"user_id": interaction.user.id, "guild_id": interaction.guild_id}
-            )
-        await interaction.followup.send(f"✅ **Memory Wiped:** {scope.capitalize()}")
+            await self.run_db(memory.forget, user_id=uid, guild_id=here)
+            await self.run_db(antima_people_collection.update_one, {"_id": uid}, {"$unset": {f"feelings.{here}": ""}})
+            done = "what I remembered about you from here"
+        await interaction.followup.send(f"✅ Forgotten: {done}.")
 
     @ai_group.command(name="lore", description="View the AI's understanding of this server.")
     async def ai_lore(self, interaction: discord.Interaction):
         data = await self.run_db(server_lore_collection.find_one, {"_id": str(interaction.guild_id)})
+        if not interaction.guild:
+            return await interaction.response.send_message("🧠 This only works in a server.", ephemeral=True)
         if not data:
             return await interaction.response.send_message("🧠 No lore data yet.", ephemeral=True)
         embed = discord.Embed(title=f"🧠 Context: {interaction.guild.name}", color=discord.Color.purple())
-        embed.add_field(name="Manual", value=data.get("manual_description", "None"), inline=False)
-        embed.add_field(name="Learned", value=data.get("learned_summary", "None"), inline=False)
+        embed.add_field(name="Manual", value=(data.get("manual_description") or "None")[:1024], inline=False)
+        embed.add_field(name="Learned", value=(data.get("learned_summary") if data.get("open_only") else None) or "None yet. An admin can use /ai refresh.", inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
     @ai_group.command(name="teach", description="[Admin] Manually explain the server context.")
@@ -244,8 +230,8 @@ class AIChatCog(commands.Cog, name="AIChat"):
     @app_commands.checks.has_permissions(manage_guild=True)
     async def ai_refresh(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True)
-        await update_guild_personality(interaction.guild)
-        await interaction.followup.send("✅ Personality Refreshed.")
+        summary = await update_server_lore_summary(interaction.guild)
+        await interaction.followup.send("✅ I re-read the public channels." if summary else "⚠️ There wasn't enough in the public channels to learn from.")
 
     @ai_group.command(name="chat", description="[Admin] Trigger a proactive message to a user.")
     @app_commands.checks.has_permissions(manage_guild=True)
@@ -253,82 +239,91 @@ class AIChatCog(commands.Cog, name="AIChat"):
         if user.bot:
             return await interaction.response.send_message("❌ Bots only talk to humans.", ephemeral=True)
         await interaction.response.defer(ephemeral=True)
-        await _initiate_conversation(self, interaction.channel, user)
-        await interaction.followup.send(f"✅ Triggered chat with {user.mention}.")
+        config = await self.run_db(ai_config_collection.find_one, {"_id": str(interaction.guild_id)}) or {}
+        ok = await start_chat(self, interaction.channel, user, config)
+        await interaction.followup.send(f"✅ Triggered chat with {user.mention}." if ok else "⚠️ I couldn't write a message just now.")
+
+    def _is_for_her(self, message, config: dict) -> bool:
+        """Pinged, answered, in private, in her forum, or called by name in her chat channel."""
+        channel, me = message.channel, self.bot.user
+        ref = getattr(message.reference, "resolved", None) if message.reference else None
+        return (not message.guild or me in message.mentions or getattr(ref, "author", None) == me
+                or (isinstance(channel, discord.Thread) and channel.parent_id == config.get("forum"))
+                or (channel.id == config.get("channel") and bool(re.search(r"\b(antima|ilune)\b", message.content, re.IGNORECASE))))
+
+    def queue(self, message, direct: bool) -> None:
+        """Waits until people finish their thought, then answers everything at once."""
+        cid, now = message.channel.id, time.monotonic()
+        batch = self.pending.setdefault(cid, {"channel": message.channel, "messages": [], "direct": set(), "since": now, "timer": None})
+        batch["messages"].append(message)
+        if direct:
+            batch["direct"].add(message.id)
+        if batch["timer"]:
+            batch["timer"].cancel()
+        wait = max(0, min(mind.BATCH_WAIT, batch["since"] + mind.BATCH_MAX - now))
+        batch["timer"] = self.bot.loop.call_later(wait, lambda: self.bot.loop.create_task(self._answer(cid)))
+
+    async def _answer(self, cid: int) -> None:
+        batch = self.pending.pop(cid, None)
+        if batch:
+            async with self.locks.setdefault(cid, asyncio.Lock()):
+                await answer_batch(self, batch["channel"], batch["messages"], batch["direct"])
+
+    def note_talk(self, channel, place, lines: list[dict], public: bool) -> None:
+        """Keeps the conversation until it goes quiet, then her mood and memories are updated from it.
+        shortcut: lost if the bot stops within that half minute, save it if restarts become frequent."""
+        talk = self.talks.setdefault(channel.id, {"place": place, "lines": [], "public": public, "timer": None})
+        talk["lines"], talk["public"] = (talk["lines"] + lines)[-2 * mind.REFLECT_LINES:], public
+        if talk["timer"]:
+            talk["timer"].cancel()
+        wait = 0 if len(talk["lines"]) >= mind.REFLECT_LINES else mind.REFLECT_AFTER
+        talk["timer"] = self.bot.loop.call_later(wait, lambda: self.bot.loop.create_task(self._write_up(channel.id)))
+
+    async def _write_up(self, cid: int) -> None:
+        talk = self.talks.get(cid)
+        if not talk or all(x["user_id"] is None for x in talk["lines"]):  # only she spoke: wait for an answer
+            return
+        del self.talks[cid]
+        try:
+            await mind.reflect(talk["place"], talk["lines"], talk["public"])
+        except Exception:
+            logger.exception("Could not write up a conversation")
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
-        if message.author.bot or not self._ai_ready or not message.guild:
+        if message.author.bot or not self._ai_ready:
+            return
+        if message.type not in (discord.MessageType.default, discord.MessageType.reply):  # joins, pins, boosts
             return
 
-        if isinstance(message.channel, discord.Thread):
-            try:
-                if rpg_sessions_collection.find_one({"thread_id": message.channel.id}):
-                    return
-            except Exception:
-                pass
+        config = {}
+        if message.guild:
+            if isinstance(message.channel, discord.Thread) and await self.run_db(
+                    rpg_sessions_collection.find_one, {"thread_id": message.channel.id}, {"_id": 1}):
+                return
+            config = await self.run_db(ai_config_collection.find_one, {"_id": str(message.guild.id)}) or {}
+            if config.get("bot_disabled", False):
+                if self.bot.user in message.mentions:
+                    await message.reply("💤 Disabled.")
+                return
 
-        is_targeted = (
-            self.bot.user in message.mentions
-            or (
-                message.reference
-                and message.reference.resolved
-                and message.reference.resolved.author == self.bot.user
-            )
-        )
-
-        guild_id = str(message.guild.id)
-        guild_config = await self.run_db(ai_config_collection.find_one, {"_id": guild_id}) or {}
-
-        if guild_config.get("bot_disabled", False):
-            if self.bot.user in message.mentions:
-                await message.reply("💤 Disabled.")
-            return
+        direct = self._is_for_her(message, config)
 
         # A freeform game request ("Let's play a roleplaying game...") sent to the bot or posted in
         # the RPG channel: offer to run it as an adventure instead of chatting about it.
         rpg_cog = self.bot.get_cog("RPGAdventureCog")
-        if rpg_cog and getattr(rpg_cog, "quickstart", None) and (
-            is_targeted or message.channel.id == guild_config.get("rpg_channel_id")
+        if message.guild and rpg_cog and getattr(rpg_cog, "quickstart", None) and (
+            direct or message.channel.id == config.get("rpg_channel_id")
         ):
             request = message.clean_content.replace(f'@{self.bot.user.name}', '').strip()
             if looks_like_rpg_setup(request):
-                await rpg_cog.quickstart.offer(
-                    message, request,
-                    chat_fallback=lambda: handle_single_user_response(self, message, request, message.author, user_msgs=0),
-                )
+                async def just_chat():
+                    self.queue(message, True)
+                await rpg_cog.quickstart.offer(message, request, chat_fallback=just_chat)
                 return
 
-        # Skip expensive AI check for direct interactions (mentions, replies)
-        if not is_targeted and not await should_bot_respond_ai_check(self, self.bot, None, message):
-            self.ignored_messages.append(message.id)
-            return
-
-        clean = message.clean_content.replace(f'@{self.bot.user.name}', '').strip()
-        if not clean and not message.attachments:
-            return
-
-        # Per-user cooldown to prevent spam-triggering multiple responses
-        now = asyncio.get_event_loop().time()
-        last_time = self.user_cooldowns.get(message.author.id, 0)
-        if not is_targeted and (now - last_time) < self.USER_COOLDOWN:
-            return
-        self.user_cooldowns[message.author.id] = now
-
-        if (
-            guild_config.get("group_chat_enabled", False)
-            and message.channel.id == guild_config.get("channel")
-            and not is_targeted
-        ):
-            self.message_batches.setdefault(message.channel.id, []).append(message)
-            if message.channel.id in self.batch_timers:
-                self.batch_timers[message.channel.id].cancel()
-            self.batch_timers[message.channel.id] = self.bot.loop.call_later(
-                self.BATCH_DELAY,
-                lambda: self.bot.loop.create_task(process_message_batch(self, message.channel.id))
-            )
-        else:
-            await handle_single_user_response(self, message, clean, message.author)
+        if direct or message.channel.id == config.get("channel") or message.author.id in self.linked:
+            self.queue(message, direct)
 
 
 async def setup(bot: commands.Bot):

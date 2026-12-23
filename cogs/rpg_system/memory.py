@@ -14,9 +14,21 @@ from utils.ai_client import embed
 from utils.vector_search import cosine_similarity, rank_documents
 from . import prompts
 from . import npcs as npcs_mod
+from . import style_check
 
-def turn_text(turn) -> str:
-    return f"[{turn['user_name']}]: {turn['input']}\n[DM]: {turn['output']}"
+
+def turn_text(turn, names=()) -> str:
+    """A turn as the game master reads it back. Models copy past text more reliably than they follow rules, so
+    openings that only repeat the player and endings where people wait are left out of this copy (the saved
+    story keeps them), and so are the opening's instructions."""
+    said = str(turn["input"])
+    if said.startswith(prompts.OPENING_MARKS):
+        return f"[DM]: {turn['output']}"
+    output = style_check.trim_waiting_ending(style_check.strip_echo_opening(turn["output"], said, names))
+    return f"[{turn['user_name']}]: {said}\n[DM]: {output}"
+
+
+MAX_VERSIONS = 5  # of the newest reply, kept while the player rerolls
 
 
 def _turn_cost(turn) -> float:
@@ -82,9 +94,13 @@ class RPGContextManager:
         if cutoff_timestamp:
             if cutoff_timestamp.tzinfo is not None:
                 cutoff_timestamp = cutoff_timestamp.astimezone(timezone.utc).replace(tzinfo=None)
-            conditions.append({"timestamp": {"$gt": cutoff_timestamp}})
+            newer = {"timestamp": {"$gt": cutoff_timestamp}}
+            if from_turn_id is not None:
+                # A summary of old turns is written much later than those turns: go by its turn number.
+                newer["metadata.max_turn_id"] = {"$exists": False}
+            conditions.append(newer)
 
-        if from_turn_id:
+        if from_turn_id is not None:
             conditions.append({"metadata.max_turn_id": {"$gt": int(from_turn_id)}})
 
         if conditions:
@@ -124,7 +140,7 @@ class RPGContextManager:
         return [doc["text"] for _, doc in ranked]
 
     def save_turn(self, thread_id, user_name, user_input, ai_output,
-                  user_message_id=None, bot_message_id=None, current_turn_id=None):
+                  user_message_id=None, bot_message_id=None, current_turn_id=None, actions=None):
         entry = {
             "timestamp": datetime.utcnow(),
             "user_name": user_name,
@@ -132,12 +148,14 @@ class RPGContextManager:
             "output": ai_output,
             "user_message_id": user_message_id,
             "bot_message_id": bot_message_id,
-            "turn_id": current_turn_id
+            "turn_id": current_turn_id,
+            "actions": actions or [],
         }
 
-        update_op = {"$push": {"turn_history": entry}}
+        # The story went on, so other versions of the reply before this one are no longer needed.
+        update_op = {"$push": {"turn_history": entry}, "$set": {"reply_versions": None}}
         if current_turn_id is not None:
-            update_op["$set"] = {"total_turns": current_turn_id}
+            update_op["$set"]["total_turns"] = current_turn_id
 
         rpg_sessions_collection.update_one(
             {"thread_id": int(thread_id)},
@@ -292,6 +310,12 @@ class RPGContextManager:
                 extra += f"   - **Age:** {stats['age']}\n"
             if stats.get("skills"):
                 extra += f"   - **Skills:** {', '.join(map(str, stats['skills']))}\n"
+            timeline = npcs_mod.timeline_note(
+                name, stats.get("age"),
+                [stats.get("backstory"), stats.get("description"), stats.get("appearance"), stats.get("class"),
+                 session_data.get("lore"), session_data.get("scenario_type")])
+            if timeline:
+                extra += f"   - **Timeline (worked out for you; use these numbers, never guess):** {timeline}\n"
 
             profile_txt = (
                 f"👤 **{name}** ({p_class}) [{pronouns}]\n"
@@ -330,7 +354,7 @@ class RPGContextManager:
         for npc in here:
             a = npc.get("attributes") or {}
             known = a.get("name_known", True)
-            rel = int(a.get("relationship") or 0)
+            rel = npcs_mod.relationship_value(a.get("relationship"))
             last = (a.get("relationship_log") or [{}])[-1].get("reason")
             tag = "COMPANION" if npc.get("status") == "companion" else "IN SCENE"
             who = (f"**{npc['name']}**" if known else
@@ -349,8 +373,13 @@ class RPGContextManager:
                 earlier = npcs_mod.recent_moods(a)
                 line += f">    ├─ **MOOD NOW (start from here):** {a['mood']}" + (
                     f" (earlier: {' → '.join(earlier)})" if earlier else "") + "\n"
+            fear = npcs_mod.fear_line(a.get("fear"))
+            if fear: line += f">    ├─ **FEAR NOW:** {fear}\n"
+            if a.get("does_not_know"): line += f">    ├─ **DOES NOT KNOW:** {a['does_not_know']}\n"
             if a.get("goal"): line += f">    ├─ **WANTS:** {a['goal']}\n"
             if a.get("faction"): line += f">    ├─ **FACTION:** {a['faction']}\n"
+            bonds = npcs_mod.bond_lines(npc, npc_map)
+            if bonds: line += f">    ├─ **BONDS WITH OTHERS:** {' | '.join(bonds)}\n"
             if a.get("aliases"): line += f">    ├─ **ALSO CALLED:** {', '.join(map(str, a['aliases']))}\n"
             line += f">    ├─ **INFO:** {npc.get('details', '')}"
             hist = a.get("history") or []
@@ -359,7 +388,7 @@ class RPGContextManager:
             lines.append(line)
         for npc in recalled:
             a = npc.get("attributes") or {}
-            rel = int(a.get("relationship") or 0)
+            rel = npcs_mod.relationship_value(a.get("relationship"))
             known = "" if a.get("name_known", True) else f" (name unknown to player: \"{npcs_mod.display_name(npc)}\")"
             lines.append(f"> 👥 **{npc['name']}**{known} (not here): {npcs_mod.relationship_label(rel)} ({rel:+d}). {npc.get('details', '')}")
         return lines, {"active": [n["name"] for n in here], "recalled": [n["name"] for n in recalled]}
@@ -372,10 +401,12 @@ class RPGContextManager:
         debug_snapshot = {"active_quests": [], "active_locs": [], "active_npcs": [], "recalled_npcs": []}
 
         env = data.get("environment", {})
-        env_text = f"**🕰️ TIME:** {env.get('time', '08:00')} | **Weather:** {env.get('weather', 'Clear')}\n"
+        env_text = " | ".join(f"**{label}:** {env[k]}" for k, label in (("time", "🕰️ TIME"), ("weather", "Weather"))
+                              if env.get(k))
+        env_text += "\n" if env_text else ""
 
         logs = data.get("story_log", [])
-        active_logs = [l for l in logs if l.get("status") == "pending"]
+        active_logs = [l for l in logs if l.get("status") == "pending"][-5:]
         log_text = ""
         if active_logs:
             log_text = "**📝 PENDING ACTIONS / ORDERS:**\n" + "".join([f"> 📌 {l['note']}\n" for l in active_logs]) + "\n"
@@ -429,7 +460,8 @@ class RPGContextManager:
             session_data.get("turn_history", []), session_data.get("transcript_start_turn"),
             self.HISTORY_TOKEN_BUDGET,
         )
-        recent_history = "\n\n".join(turn_text(t) for t in transcript)
+        names = [n for p in (session_data.get("player_stats") or {}).values() for n in str(p.get("name") or "").split()]
+        recent_history = "\n\n".join(turn_text(t, names) for t in transcript)
 
         if logger: logger(thread_id, "system", "Retrieving Vector Memories...")
         active_loc_list = world_debug.get("active_locs", [])
@@ -449,7 +481,9 @@ class RPGContextManager:
         context = prompts.CONTEXT_BLOCK.format(
             time=escape(local_time_str),
             scenario=escape(session_data.get('scenario_type', 'Unknown')),
-            lore=escape(lore),
+            lore=escape(lore) + (f"\n**WORLD DETAILS (background; at most one new one in a reply, through something "
+                                 f"in the scene, never explained):**\n{escape(session_data['world_card'])}"
+                                 if session_data.get("world_card") else ""),
             player_context=escape(player_context),
             world_sheet=escape(world_sheet),
             recent_history=escape(recent_history),
@@ -482,65 +516,125 @@ class RPGContextManager:
         except Exception:
             return "🧠 Mem: Calc Error"
 
-    def delete_last_turn(self, thread_id):
-        session = rpg_sessions_collection.find_one({"thread_id": int(thread_id)})
-        if not session or "turn_history" not in session:
+    def roll_world_back(self, thread_id, kept_history, from_start=True):
+        """Puts the world (people, quests, places, story log, inventories) back the way it was after the
+        last kept turn, so Discord and the dashboard agree after a rewind. Returns the turn id it restored
+        from, 0 when the story went back to its start (fresh world), or None when no snapshot exists (world
+        left as is). from_start=False means older turns were archived, so an empty history is not a start."""
+        if not kept_history and not from_start:
             return None
-        history = session["turn_history"]
-        if not history:
-            return None
-
-        deleted_turn = history.pop()
-
-        rpg_sessions_collection.update_one({"thread_id": int(thread_id)}, {
-            "$pop": {"turn_history": 1},
-            "$inc": {"total_turns": -1}
-        })
-
-        new_last_turn = history[-1] if history else None
-
-        if new_last_turn and "world_snapshot" in new_last_turn:
-            self.restore_world_state(thread_id, new_last_turn["world_snapshot"])
-        elif not new_last_turn:
+        if not kept_history:
             rpg_world_state_collection.update_one(
                 {"thread_id": int(thread_id)},
-                {"$set": {"quests": {}, "npcs": {}, "locations": {}, "events": {}, "environment": {}}}
+                {"$set": {"quests": {}, "npcs": {}, "locations": {}, "events": {}, "environment": {},
+                          "story_log": [], "scene": {}}}
             )
+            return 0
+        for turn in reversed(kept_history):
+            if turn.get("world_snapshot"):
+                self.restore_world_state(thread_id, dict(turn["world_snapshot"]))
+                return turn.get("turn_id")
+        return None
 
-        return deleted_turn
+    def remove_turns(self, thread_id, remove_ids):
+        """Removes the given turns from the record and rolls everything after the remaining story back:
+        the world state if the newest turn went, the journal entries written since, and the turn count.
+        Returns (removed turns, timestamp of the newest kept turn or None, turn id the world came from)."""
+        session = rpg_sessions_collection.find_one({"thread_id": int(thread_id)})
+        if not session or not session.get("turn_history"):
+            return [], None, None
+        history = session["turn_history"]
+        remove_ids = set(remove_ids)
+        kept = [t for t in history if t.get("turn_id") not in remove_ids]
+        removed = [t for t in history if t.get("turn_id") in remove_ids]
+        if not removed:
+            return [], None, None
+
+        newest_removed = history[-1] in removed
+        first_removed = min(t.get("turn_id") or 1 for t in removed)
+        # Nothing kept: back to the start, or, when older turns were archived, to just before these ones.
+        cutoff = kept[-1]["timestamp"] if kept else datetime.min if first_removed <= 1 else removed[0]["timestamp"]
+        update = {"turn_history": kept, "reply_versions": None}
+        # Standing OOC requests made in the removed turns go with them.
+        if session.get("ooc_rules"):
+            update["ooc_rules"] = [r for r in session["ooc_rules"] if r.get("turn_id") not in remove_ids]
+        if newest_removed:
+            update["total_turns"] = kept[-1].get("turn_id", len(kept)) if kept else first_removed - 1
+            # Journal entries written after the story's new end belong to the removed turns.
+            cut_iso = cutoff.isoformat() if hasattr(cutoff, "isoformat") else str(cutoff)
+            update["campaign_log"] = [e for e in session.get("campaign_log", [])
+                                      if str(e.get("timestamp", "")) <= cut_iso]
+        rpg_sessions_collection.update_one({"thread_id": int(thread_id)}, {"$set": update})
+
+        restored_from = (self.roll_world_back(thread_id, kept, from_start=first_removed <= 1)
+                         if newest_removed else None)
+        return removed, (cutoff if newest_removed else None), restored_from
+
+    def delete_last_turn(self, thread_id):
+        session = rpg_sessions_collection.find_one({"thread_id": int(thread_id)})
+        history = (session or {}).get("turn_history") or []
+        if not history:
+            return None
+        removed, _, _ = self.remove_turns(thread_id, {history[-1].get("turn_id")})
+        return removed[0] if removed else None
+
+    # --- Versions of the newest reply (Reroll keeps the old ones) ---
+    # session["reply_versions"] = {turn_id, shown, items, rerolling}. An item is a whole turn, with its world
+    # snapshot and the session's journal and OOC rules, so showing it again needs no AI call.
+
+    def begin_reroll(self, thread_id):
+        """Takes the newest turn out of the story so it can be written again. Returns (versions, shown). They are
+        saved marked as rerolling, so a restart in the middle loses nothing."""
+        session = rpg_sessions_collection.find_one({"thread_id": int(thread_id)})
+        items, shown = self.reply_versions(session)
+        self.delete_last_turn(thread_id)
+        rpg_sessions_collection.update_one({"thread_id": int(thread_id)}, {"$set": {"reply_versions": {
+            "turn_id": items[shown]["turn_id"], "shown": shown, "items": items, "rerolling": True}}})
+        return items, shown
+
+    @staticmethod
+    def reply_versions(session):
+        """All versions of the newest reply, oldest first, and the position of the one in the story."""
+        last = session["turn_history"][-1]
+        saved = session.get("reply_versions") or {}
+        items, shown = [last], 0
+        if saved.get("turn_id") == last.get("turn_id"):
+            items, shown = list(saved["items"]), saved["shown"]
+        items[shown] = {**last, "campaign_log": session.get("campaign_log", []), "ooc_rules": session.get("ooc_rules", [])}
+        return items, shown
+
+    def finish_reroll(self, thread_id, items):
+        """Adds the new reply to the earlier versions. Returns (versions, shown)."""
+        session = rpg_sessions_collection.find_one({"thread_id": int(thread_id)})
+        items = (items + self.reply_versions(session)[0])[-MAX_VERSIONS:]
+        rpg_sessions_collection.update_one({"thread_id": int(thread_id)}, {"$set": {"reply_versions": {
+            "turn_id": items[-1]["turn_id"], "shown": len(items) - 1, "items": items}}})
+        return items, len(items) - 1
+
+    def use_version(self, thread_id, items, shown):
+        """Makes one version the story's newest turn, with the world as it was after it. Returns False when that
+        version has no world notes yet (it was rerolled before the Scribe was done)."""
+        turn = dict(items[shown])
+        journal, rules = turn.pop("campaign_log", []), turn.pop("ooc_rules", [])
+        session = rpg_sessions_collection.find_one({"thread_id": int(thread_id)})
+        kept = [t for t in session.get("turn_history", []) if t.get("turn_id") != turn["turn_id"]]
+        rpg_sessions_collection.update_one({"thread_id": int(thread_id)}, {"$set": {
+            "turn_history": kept + [turn], "total_turns": turn["turn_id"], "campaign_log": journal, "ooc_rules": rules,
+            "reply_versions": {"turn_id": turn["turn_id"], "shown": shown, "items": items}}})
+        if turn.get("world_snapshot"):
+            self.restore_world_state(thread_id, dict(turn["world_snapshot"]))
+            return True
+        self.roll_world_back(thread_id, kept, from_start=turn["turn_id"] <= 1)
+        return False
 
     def trim_history(self, thread_id, target_turn_id):
         session = rpg_sessions_collection.find_one({"thread_id": int(thread_id)})
-        if not session or "turn_history" not in session:
+        history = (session or {}).get("turn_history") or []
+        ids = [t.get("turn_id") for t in history]
+        if target_turn_id not in ids:
             return [], None
-        full_history = session["turn_history"]
-
-        split_index = -1
-        for idx, turn in enumerate(full_history):
-            if turn.get("turn_id") == target_turn_id:
-                split_index = idx
-                break
-
-        if split_index == -1:
+        later = set(ids[ids.index(target_turn_id) + 1:])
+        if not later:
             return [], None
-
-        new_history = full_history[:split_index + 1]
-        deleted_turns = full_history[split_index + 1:]
-        last_kept_turn = new_history[-1] if new_history else None
-
-        rewind_timestamp = last_kept_turn["timestamp"] if last_kept_turn else datetime.min
-
-        rpg_sessions_collection.update_one(
-            {"thread_id": int(thread_id)},
-            {"$set": {"turn_history": new_history, "total_turns": target_turn_id}}
-        )
-
-        if last_kept_turn and "world_snapshot" in last_kept_turn:
-            self.restore_world_state(thread_id, last_kept_turn["world_snapshot"])
-        elif not last_kept_turn:
-            rpg_world_state_collection.update_one(
-                {"thread_id": int(thread_id)},
-                {"$set": {"quests": {}, "npcs": {}, "locations": {}, "events": {}, "environment": {}}}
-            )
-
-        return deleted_turns, rewind_timestamp
+        removed, rewind_timestamp, _ = self.remove_turns(thread_id, later)
+        return removed, rewind_timestamp

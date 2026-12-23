@@ -12,7 +12,7 @@ from utils.db import (
     rpg_world_state_collection, web_actions_collection, rpg_web_tokens_collection, db
 )
 from .config import RPG_CLASSES
-from .ui import AdventureSetupView
+from .ui import AdventureSetupView, StoryView
 from .memory import RPGContextManager
 from .engine import RPGEngine
 from .quickstart import QuickstartManager, QuickstartModal, SETUP_STATUS
@@ -31,6 +31,7 @@ class RPGAdventureCog(commands.Cog):
         self.engine = None
         self.memory_manager = None
         self.quickstart = None
+        self._own_deletes: set[int] = set()  # messages the bot deletes itself (not a player's rewind)
 
         try:
             get_client()  # Validates GEMINI_API_KEY is present
@@ -43,6 +44,10 @@ class RPGAdventureCog(commands.Cog):
 
         self.cleanup_tasks.start()
         self.web_poller.start()
+
+    async def cog_load(self):
+        # Every button a story reply can have, so clicks on messages from before a restart are answered.
+        self.bot.add_view(StoryView(["-"] * 5, shown=1, total=3))
 
     def cog_unload(self):
         self.cleanup_tasks.cancel()
@@ -111,39 +116,167 @@ class RPGAdventureCog(commands.Cog):
 
     # --- CALLBACKS ---
 
-    async def reroll_turn_callback(self, interaction, thread_id):
-        session = rpg_sessions_collection.find_one({"thread_id": thread_id})
-        if not session or interaction.user.id != session['owner_id']:
-             return await interaction.followup.send("⚠️ Only the Game Master can reroll.", ephemeral=True)
-        
-        try: await interaction.message.delete()
-        except: pass 
+    async def _delete_messages(self, channel, ids):
+        """Deletes the bot's story messages without the delete listener treating it as a player's rewind."""
+        for mid in ids:
+            try:
+                self._own_deletes.add(int(mid))
+                await (await channel.fetch_message(int(mid))).delete()
+            except Exception:
+                self._own_deletes.discard(int(mid))
 
-        deleted_turn = self.memory_manager.delete_last_turn(thread_id)
-        RPGLogger.log(thread_id, "info", "Turn Rerolled by User (State Rewound)")
+    @staticmethod
+    def _bot_ids(turn):
+        ids = turn.get("bot_message_id")
+        return [i for i in (ids if isinstance(ids, list) else [ids]) if i]
 
-        if deleted_turn:
-            m_ids = deleted_turn.get("bot_message_id")
-            if m_ids:
-                if isinstance(m_ids, list):
-                    for m in m_ids: 
-                        try: await (await interaction.channel.fetch_message(m)).delete()
-                        except: pass
-                else: 
-                    try: await (await interaction.channel.fetch_message(int(m_ids))).delete()
-                    except: pass
-        
-        prompt = "Continue"
-        msg_id = None
-        history = session.get("turn_history", [])
-        
-        if history:
-            last = history[-1]
+    async def _newest_turn(self, interaction):
+        """The session and its newest turn, when the player clicked a button under that turn's reply. Otherwise tells
+        them why not and returns (None, None). Call it with the turn lock held: a second click then finds that
+        the story has moved on."""
+        channel_id = interaction.channel.id
+        await self.engine.restore_interrupted_reroll(channel_id)
+        session = await asyncio.to_thread(rpg_sessions_collection.find_one, {"thread_id": channel_id})
+        if not session or interaction.user.id != session["owner_id"]:
+            await interaction.followup.send("⚠️ Only the adventure's player can use these buttons.", ephemeral=True)
+            return None, None
+        last = (session.get("turn_history") or [None])[-1]
+        if not last or interaction.message.id not in [int(i) for i in self._bot_ids(last)]:
+            await interaction.followup.send("⚠️ These buttons only work under the newest reply.", ephemeral=True)
+            return None, None
+        return session, last
+
+    async def choose_action(self, interaction, custom_id):
+        """Plays a suggested action."""
+        channel = interaction.channel
+        async with self.engine.turn_locks.setdefault(channel.id, asyncio.Lock()):
+            session, last = await self._newest_turn(interaction)
+            if not session:
+                return
+            actions, i = last.get("actions") or [], int(custom_id.rsplit("_", 1)[1])
+            # Turns rebuilt by /rpg sync have no saved actions: the button's own text is close enough.
+            action = actions[i] if i < len(actions) else next(
+                c.label for row in interaction.message.components for c in row.children if c.custom_id == custom_id)
+            await channel.send(f"**{interaction.user.display_name}** chose to: *{action}*")
+            await self.engine._process_turn_locked(channel, f"{interaction.user.name}: {action}", interaction.user, False, None)
+
+    async def reroll_turn(self, interaction, hint=""):
+        """Writes the newest reply again. The old one is kept as a version, and stays if the AI fails.
+        hint: what the player wants changed."""
+        channel = interaction.channel
+        async with self.engine.turn_locks.setdefault(channel.id, asyncio.Lock()):
+            session, last = await self._newest_turn(interaction)
+            if not session:
+                return
+            await self.engine.cancel_scribes(channel.id, from_turn=last.get("turn_id"))
+            items, shown = await asyncio.to_thread(self.memory_manager.begin_reroll, channel.id)
             prompt = last.get("input", "Continue")
-            msg_id = last.get("user_message_id")
+            # The opening has no player behind it.
+            user = None if prompt.startswith(prompts.OPENING_MARKS) else interaction.user
+            # The thread's turn state is kept, so the reroll reuses the original dice result.
+            await self.engine._process_turn_locked(channel, prompt, user, True, last.get("user_message_id"),
+                                                   hint=hint, rejected=last.get("output", ""))
 
-        # Keep the thread's turn state so the reroll reuses the original dice result.
-        await self.engine.process_turn(interaction.channel, prompt, is_reroll=True, message_id=msg_id)
+            session = await asyncio.to_thread(rpg_sessions_collection.find_one, {"thread_id": channel.id})
+            if (session.get("reply_versions") or {}).get("rerolling"):  # no new turn was saved
+                await self.engine.use_version(channel.id, items, shown)
+                return await channel.send("-# The reroll failed, so your last reply was kept.")
+            RPGLogger.log(channel.id, "info", "Turn Rerolled by User")
+            items, shown = await asyncio.to_thread(self.memory_manager.finish_reroll, channel.id, items)
+            await self._delete_messages(channel, self._bot_ids(last))
+            await channel.get_partial_message(int(self._bot_ids(items[shown])[-1])).edit(
+                view=StoryView(items[shown].get("actions") or [], shown, len(items)))
+
+    async def switch_version(self, interaction, step):
+        """Shows the version before or after this one and makes it the real one: text, buttons and world."""
+        channel = interaction.channel
+        async with self.engine.turn_locks.setdefault(channel.id, asyncio.Lock()):
+            session, last = await self._newest_turn(interaction)
+            if not session:
+                return
+            items, shown = self.memory_manager.reply_versions(session)
+            target = shown + step
+            if not 0 <= target < len(items):
+                return await interaction.followup.send("⚠️ There is no other version of this reply.", ephemeral=True)
+            await self.engine.cancel_scribes(channel.id, from_turn=last.get("turn_id"))
+            ids, new = self._bot_ids(last), items[target]
+            footer = interaction.message.embeds[-1].footer.text if interaction.message.embeds else None
+            try:
+                used = await self.engine.show_reply(channel, ids, new["output"], footer,
+                                                    StoryView(new.get("actions") or [], target, len(items)))
+            except discord.HTTPException as e:
+                RPGLogger.log(channel.id, "error", f"Could not show the other version: {e}")
+                await self.engine.use_version(channel.id, items, shown)  # restarts the notes cancelled above
+                return await interaction.followup.send("⚠️ Discord did not accept the change. Try again.", ephemeral=True)
+            # The player may have edited their message since that version was written.
+            items[target] = {**new, "input": last["input"], "user_message_id": last.get("user_message_id"), "bot_message_id": used}
+            await self.engine.use_version(channel.id, items, target)
+            await self._delete_messages(channel, ids[len(used):])
+
+    # --- STORY EDITS MADE IN DISCORD ---
+
+    @commands.Cog.listener()
+    async def on_raw_message_delete(self, payload):
+        await self._story_messages_deleted(payload.channel_id, {payload.message_id})
+
+    @commands.Cog.listener()
+    async def on_raw_bulk_message_delete(self, payload):
+        await self._story_messages_deleted(payload.channel_id, set(payload.message_ids))
+
+    async def _story_messages_deleted(self, channel_id, ids):
+        """A player deleting a turn's message in Discord removes that turn from the story too, so the
+        transcript, the world and the dashboard match the thread. Deleting part of the newest turn rewinds
+        the world to the turn before; the rest of that turn's bot messages are removed with it."""
+        mine = ids & self._own_deletes
+        self._own_deletes -= mine
+        ids = ids - mine
+        if not ids or not self.engine or not isinstance(self.bot.get_channel(channel_id), discord.Thread):
+            return
+        channel = self.bot.get_channel(channel_id)
+        async with self.engine.turn_locks.setdefault(channel_id, asyncio.Lock()):
+            session = await asyncio.to_thread(
+                rpg_sessions_collection.find_one, {"thread_id": channel_id}, {"turn_history.world_snapshot": 0})
+            history = (session or {}).get("turn_history") or []
+            hit = [t for t in history
+                   if {int(i) for i in [t.get("user_message_id"), *self._bot_ids(t)] if i} & ids]
+            if not hit:
+                return
+            hit_ids = {t.get("turn_id") for t in hit}
+            if history[-1].get("turn_id") in hit_ids:
+                await self.engine.cancel_scribes(channel_id, from_turn=min(hit_ids))
+            removed, cutoff, restored_from = await asyncio.to_thread(
+                self.memory_manager.remove_turns, channel_id, hit_ids)
+            if cutoff is not None:
+                kept_last = max((t.get("turn_id") or 0 for t in history if t.get("turn_id") not in hit_ids),
+                                default=min(hit_ids) - 1)  # nothing left here: older turns may be archived
+                await self.memory_manager.purge_memories(channel_id, cutoff, from_turn_id=kept_last)
+            self.engine.active_sessions.pop(channel_id, None)
+            for turn in removed:
+                await self._delete_messages(channel, [m for m in self._bot_ids(turn) if int(m) not in ids])
+        world = ("world rolled back" if restored_from is not None else "world kept") if cutoff is not None else "world kept"
+        RPGLogger.log(channel_id, "info", f"Turn(s) {sorted(hit_ids)} removed: message deleted in Discord ({world})")
+
+    @commands.Cog.listener()
+    async def on_raw_message_edit(self, payload):
+        """A player editing their message updates that turn's input, so the dashboard shows the new
+        wording and a reroll uses it."""
+        data = payload.data or {}
+        content = data.get("content")
+        if content is None or (data.get("author") or {}).get("bot") or not isinstance(self.bot.get_channel(payload.channel_id), discord.Thread):
+            return
+        session = await asyncio.to_thread(
+            rpg_sessions_collection.find_one, {"thread_id": payload.channel_id,
+                                               "turn_history.user_message_id": payload.message_id},
+            {"turn_history.user_message_id": 1, "turn_history.input": 1})
+        match = [t for t in (session or {}).get("turn_history", []) if t.get("user_message_id") == payload.message_id]
+        if not match:
+            return
+        old = match[0].get("input", "")
+        prefix = old.split(": ", 1)[0] + ": " if ": " in old else ""
+        await asyncio.to_thread(
+            rpg_sessions_collection.update_one,
+            {"thread_id": payload.channel_id, "turn_history.user_message_id": payload.message_id},
+            {"$set": {"turn_history.$.input": prefix + content}})
 
     # --- COMMANDS ---
 
@@ -180,7 +313,7 @@ class RPGAdventureCog(commands.Cog):
         
         emb_env = discord.Embed(title=f"🕰️ World Clock", color=discord.Color.light_grey())
         emb_env.add_field(name="Time", value=env.get("time", "Unknown"), inline=True)
-        emb_env.add_field(name="Weather", value=env.get("weather", "Clear"), inline=True)
+        emb_env.add_field(name="Weather", value=env.get("weather", "Unknown"), inline=True)
         embeds.append(emb_env)
 
         active_qs = [q for q in quests.values() if q.get("status") == "active"]
@@ -199,33 +332,31 @@ class RPGAdventureCog(commands.Cog):
     async def rpg_rewind(self, interaction: discord.Interaction, turn_id: int):
         if not isinstance(interaction.channel, discord.Thread): return
 
-        session = await asyncio.to_thread(rpg_sessions_collection.find_one, {"thread_id": interaction.channel.id}, {"owner_id": 1})
+        session = await asyncio.to_thread(rpg_sessions_collection.find_one, {"thread_id": interaction.channel.id}, {"owner_id": 1, "turn_history.turn_id": 1})
         if not session:
             return await interaction.response.send_message("No adventure found in this thread.", ephemeral=True)
         if interaction.user.id != session.get("owner_id"):
             return await interaction.response.send_message("Only the session owner (the one who started the game) can rewind the story.", ephemeral=True)
+        turn_ids = [t.get("turn_id") for t in session.get("turn_history") or []]
+        if turn_id not in turn_ids[:-1]:
+            return await interaction.response.send_message(
+                f"⚠️ Nothing was changed. Turns you can rewind to: {turn_ids[0]} to {turn_ids[-2]}." if len(turn_ids) > 1
+                else "⚠️ Nothing was changed: there is no earlier turn to rewind to.", ephemeral=True)
 
         await interaction.response.send_message(f"⏳ **Rewinding to Turn {turn_id}...**", ephemeral=True)
-        deleted_turns, rewind_ts = await asyncio.to_thread(self.memory_manager.trim_history, interaction.channel.id, turn_id)
-        
-        if rewind_ts:
-            await self.memory_manager.purge_memories(interaction.channel.id, rewind_ts, from_turn_id=turn_id)
-            
-        if deleted_turns:
-            for turn in deleted_turns:
-                try: 
-                    if turn.get("user_message_id"): await (await interaction.channel.fetch_message(int(turn["user_message_id"]))).delete()
-                except: pass
-                b_ids = turn.get("bot_message_id")
-                if b_ids:
-                    ids = b_ids if isinstance(b_ids, list) else [b_ids]
-                    for mid in ids:
-                        try: await (await interaction.channel.fetch_message(int(mid))).delete()
-                        except: pass
-        
-        if interaction.channel.id in self.engine.active_sessions: 
-            del self.engine.active_sessions[interaction.channel.id]
-            
+        async with self.engine.turn_locks.setdefault(interaction.channel.id, asyncio.Lock()):
+            await self.engine.cancel_scribes(interaction.channel.id, from_turn=turn_id + 1)
+            deleted_turns, rewind_ts = await asyncio.to_thread(self.memory_manager.trim_history, interaction.channel.id, turn_id)
+
+            if rewind_ts:
+                await self.memory_manager.purge_memories(interaction.channel.id, rewind_ts, from_turn_id=turn_id)
+
+            for turn in deleted_turns or []:
+                ids = ([turn["user_message_id"]] if turn.get("user_message_id") else []) + self._bot_ids(turn)
+                await self._delete_messages(interaction.channel, ids)
+
+            self.engine.active_sessions.pop(interaction.channel.id, None)
+
         await interaction.followup.send(f"✅ Rewind Complete.", ephemeral=True)
 
     @rpg_group.command(name="sync", description="Re-read history and sync memory.")
@@ -240,13 +371,14 @@ class RPGAdventureCog(commands.Cog):
             status_msg = await interaction.channel.fetch_message(inter_msg.id)
             
             # CALL ENGINE
-            total, chunks = await self.engine.sync_session(interaction.channel, status_msg)
+            async with self.engine.turn_locks.setdefault(interaction.channel.id, asyncio.Lock()):
+                total, chunks = await self.engine.sync_session(interaction.channel, status_msg)
             
             view = discord.ui.View()
             url = f"{WEB_DASHBOARD_URL}/rpg/inspect/{interaction.channel.id}"
             view.add_item(discord.ui.Button(label="🧠 Check Inspector", url=url, style=discord.ButtonStyle.link))
             
-            await status_msg.edit(content=f"✅ **Sync Complete:**\n- 📜 Rebuilt **{total}** Turns.\n- 🗂️ Indexed **{chunks}** Memories.\n- 🧹 **World State Preserved.**", view=view)
+            await status_msg.edit(content=f"✅ **Sync Complete:**\n- 📜 Rebuilt **{total}** Turns.\n- 🗂️ Indexed **{chunks}** Memories.\n- 🌍 **World State rebuilt from this thread.**", view=view)
         
         except Exception as e:
             await interaction.followup.send(f"❌ Sync Failed: {e}", ephemeral=True)

@@ -1,12 +1,14 @@
 # cogs/ai_chat/server_context_learner.py
 import logging
 from datetime import datetime, timezone
-from utils.db import server_lore_collection
+from utils.db import ai_config_collection, server_lore_collection
 from utils.ai_client import get_client, MAIN_MODEL, throttled_create
+
+from .memory_handler import is_open
 
 logger = logging.getLogger(__name__)
 
-async def get_server_lore(guild_id: str) -> dict:
+def get_server_lore(guild_id: str) -> dict:
     """
     Retrieves the current server lore (manual + learned) from the DB.
     """
@@ -16,7 +18,8 @@ async def get_server_lore(guild_id: str) -> dict:
             return {"manual": None, "learned": None}
         return {
             "manual": data.get("manual_description"),
-            "learned": data.get("learned_summary")
+            # Older summaries may contain things from private channels.
+            "learned": data.get("learned_summary") if data.get("open_only") else None
         }
     except Exception as e:
         logger.error(f"Error fetching server lore: {e}")
@@ -32,17 +35,21 @@ async def update_server_lore_summary(guild, manual_description=None):
         
         # 1. Fetch current data
         current_data = server_lore_collection.find_one({"_id": guild_id}) or {}
-        existing_learned = current_data.get("learned_summary", "")
+        existing_learned = current_data.get("learned_summary", "") if current_data.get("open_only") else ""
         # If manual description isn't passed, use existing, otherwise update it
         if manual_description is None:
             manual_description = current_data.get("manual_description", "")
-        
-        # 2. Scrape recent history from the most active text channels
+        else:  # saved first, so it counts even when there is nothing to read
+            server_lore_collection.update_one({"_id": guild_id}, {"$set": {"manual_description": manual_description}}, upsert=True)
+
+        # 2. Read recent messages, only from channels the whole server can read
+        config = ai_config_collection.find_one({"_id": guild_id}) or {}
+        chat_channel = guild.get_channel(int(config.get("channel") or 0))
         chat_samples = []
         parsed_count = 0
         
         for channel in guild.text_channels:
-            if not channel.permissions_for(guild.me).read_messages:
+            if not channel.permissions_for(guild.me).read_messages or not is_open(channel, chat_channel):
                 continue
                 
             try:
@@ -65,15 +72,16 @@ async def update_server_lore_summary(guild, manual_description=None):
 
         # 3. Ask AI to summarize from its OWN perspective
         prompt = (
-            "You are AnTiMa, a sentient AI living inside this Discord Server. You are writing a 'Memory Update' for yourself about this place.\n\n"
+            "You are AnTiMa, a regular in this Discord server. You are writing a 'Memory Update' for yourself about this place.\n\n"
             f"--- ADMIN'S OFFICIAL DESCRIPTION ---\n{manual_description}\n------------------------------------\n\n"
             f"--- YOUR PREVIOUS NOTES ---\n{existing_learned}\n---------------------------\n\n"
             f"--- RECENT CHAT LOGS YOU OVERHEARD ---\n{chat_log}\n--------------------------------------\n\n"
             "**INSTRUCTIONS:**\n"
-            "1. Analyze the vibe. Is it chaotic? Chill? Intellectual? Horny on main?\n"
+            "1. Analyze the vibe. Is it chaotic? Chill? Intellectual?\n"
             "2. Identify the main topics. (e.g., 'They are obsessed with Honkai lore', 'Mostly coding help', 'Just random memes').\n"
             "3. **WRITE FROM YOUR PERSPECTIVE:** Do not write a formal report. Write it like an internal monologue or a diary entry. Use emotion.\n"
-            "   - Example: *'Okay, so this server is basically a shrine to Firefly from HSR. Everyone is screaming about the new update. User X is the loud one.'*\n"
+            "   - Example: *'Okay, so this server is basically a shrine to Firefly from HSR. Everyone is screaming about the new update.'*\n"
+            "   - No names, and nothing about anyone's private life.\n"
             "4. Be detailed but concise (approx 100-150 words). This is for your future self to understand the context of where you are.\n\n"
             "**OUTPUT:** (Just the monologue text)"
         )
@@ -93,6 +101,7 @@ async def update_server_lore_summary(guild, manual_description=None):
                 "$set": {
                     "manual_description": manual_description,
                     "learned_summary": new_learned_summary,
+                    "open_only": True,
                     "last_updated": datetime.now(timezone.utc)
                 }
             },

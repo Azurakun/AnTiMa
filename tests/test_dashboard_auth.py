@@ -83,3 +83,17 @@ def test_identity_issues_cookie_and_claims_legacy_id(client, monkeypatch):
     other = TestClient(dashboard.app)
     r2 = other.post("/api/web/identity", json={"legacy_id": "123456789012345"})
     assert r2.json()["user_id"] != "123456789012345"
+
+
+def test_lore_can_be_corrected_from_the_inspector(client, monkeypatch):
+    mongomock = pytest.importorskip("mongomock")
+    sessions = mongomock.MongoClient().db.sessions
+    sessions.insert_one({"thread_id": 9, "lore": "He lost his parents at 10."})
+    monkeypatch.setattr(dashboard, "rpg_sessions_collection", sessions)
+    assert client.post("/api/rpg/manage/lore", json={"thread_id": "9", "lore": "x"}).status_code == 401
+    client.post("/login", data={"password": ADMIN_PW})
+    new = "Both his parents left him when he was 10; he lives with Ayaka and both her parents."
+    assert client.post("/api/rpg/manage/lore", json={"thread_id": "9", "lore": new}).json() == {"status": "updated"}
+    assert sessions.find_one({"thread_id": 9})["lore"] == new
+    assert client.post("/api/rpg/manage/lore", json={"thread_id": "9", "lore": "  "}).status_code == 400
+    assert client.post("/api/rpg/manage/lore", json={"thread_id": "10", "lore": new}).status_code == 404

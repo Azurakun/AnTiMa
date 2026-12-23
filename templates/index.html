@@ -162,6 +162,7 @@ tr.click { cursor: pointer; } tr.click:hover td { background: var(--hover); }
       <button data-view="overview" class="active">Overview</button>
       <button data-view="members">Members</button>
       <button data-view="servers">Servers</button>
+      <button data-view="mind">Her mind</button>
       <button data-view="ai">AI usage</button>
       <button data-view="rpg">RPG campaigns</button>
       <button data-view="system">System &amp; logs</button>
@@ -228,6 +229,20 @@ tr.click { cursor: pointer; } tr.click:hover td { background: var(--hover); }
         </div>
         <div class="card scroll"><div id="members-table"></div></div>
         <div class="filters" id="m-pages"></div>
+      </section>
+
+      <!-- HER MIND -->
+      <section class="view" id="view-mind">
+        <div class="note">How AnTiMa feels, what she thinks and who she remembers. Secrets and private messages are listed, but their text is never shown here. <span id="mind-msg"></span></div>
+        <div class="grid g-3" id="mind-moods"></div>
+        <div class="grid g-2">
+          <div class="card"><h2>Opinions</h2><p class="sub">They change when someone has a good argument</p><div id="mind-opinions"></div></div>
+          <div class="card"><h2>About herself</h2><p class="sub">Small facts she added to her own story while chatting</p><div id="mind-facts"></div></div>
+        </div>
+        <div class="card">
+          <div class="filters" style="margin-bottom:10px"><h2 style="flex:1">People</h2><input type="search" id="mind-search" placeholder="Search name" aria-label="Search people"></div>
+          <div class="scroll" id="mind-people"></div>
+        </div>
       </section>
 
       <!-- SERVERS -->
@@ -618,6 +633,69 @@ function fillServerSelects() {
   cg.innerHTML = opts || '<option value="">No servers yet</option>'; if (cc) cg.value = cc;
 }
 
+// ---------- her mind ----------
+const feelingText = f => f && f.strength >= 15 ? `${esc(f.feeling)} <span class="faint num">${f.strength}%</span>` : '<span class="faint">ordinary</span>';
+const mindRow = (text, sub, buttons) => `<div style="display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--grid)">
+  <div style="flex:1;min-width:0;overflow-wrap:anywhere">${text}<div class="small muted">${sub}</div></div><div style="display:flex;gap:6px;flex:none">${buttons}</div></div>`;
+const mindBtn = (label, call, danger) => `<button class="btn${danger ? ' danger' : ''} small" style="padding:2px 8px" onclick="${call}">${label}</button>`;
+async function loadMind() {
+  loadMindPeople();
+  let d; try { d = state.mind = await api('/api/mind'); } catch (e) { $('#mind-moods').innerHTML = '<div class="card empty">Could not load her mind.</div>'; return; }
+  $('#mind-moods').innerHTML = d.moods.length ? d.moods.map((m, i) => `<div class="card">
+      <h2>${esc(m.name || 'Server')}</h2><p class="sub">Mood, updated ${when(m.at)}</p>
+      <div style="font-size:20px;font-weight:650">${feelingText(m)}</div>
+      <div class="muted" style="min-height:20px;overflow-wrap:anywhere">${m.strength >= 15 ? esc(m.reason) : ''}</div>
+      <details style="margin:10px 0"><summary class="small muted" style="cursor:pointer">Last 7 days (${m.log.length})</summary>
+        <div class="bars" style="margin-top:8px;max-height:220px;overflow-y:auto">${m.log.slice().reverse().map(x => `<div class="bar-row"><div class="name small">${esc(x.feeling)} <span class="faint">${when(x.at)}</span></div><div class="bar-track"><div class="bar-fill" style="width:${x.strength}%"></div></div><div class="num small muted">${x.strength}%</div></div>`).join('') || '<div class="faint small">Nothing this week</div>'}</div></details>
+      ${m.strength >= 15 ? mindBtn('Reset mood', `resetMood(${i})`) : ''}</div>`).join('') : '<div class="card empty">No moods yet. They appear after her first conversations.</div>';
+  $('#mind-opinions').innerHTML = d.opinions.map((o, i) => mindRow(`<b>${esc(o.topic)}</b>: ${esc(o.view)}`, `${o.sure}% sure${o.why ? ' · ' + esc(o.why) : ''} · ${when(o.at)}`,
+    mindBtn('Edit', `editMind('opinion', ${i})`) + mindBtn('Delete', `deleteMind('opinion', ${i})`, true))).join('') || '<div class="empty">No opinions yet</div>';
+  $('#mind-facts').innerHTML = d.facts.map((f, i) => mindRow(esc(f.text), when(f.at),
+    mindBtn('Edit', `editMind('fact', ${i})`) + mindBtn('Delete', `deleteMind('fact', ${i})`, true))).join('') || '<div class="empty">Nothing yet</div>';
+}
+async function mindChange(payload) {
+  const m = $('#mind-msg'); let ok = false, text = 'Connection error';
+  try { const r = await fetch('/api/mind/change', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload) }); const d = await r.json(); ok = r.ok; text = d.status || d.error || 'Failed'; } catch (e) {}
+  m.textContent = text; m.className = ok ? 'up' : 'down';
+  if (!ok) alert(text);
+  loadMind();
+  return ok;
+}
+function resetMood(i) { const m = state.mind.moods[i]; if (confirm(`Reset her mood in ${m.name || 'this server'} to ordinary?`)) mindChange({ action: 'reset_mood', id: m.id }); }
+function editMind(kind, i) {
+  const x = state.mind[kind === 'opinion' ? 'opinions' : 'facts'][i], now = kind === 'opinion' ? x.view : x.text;
+  const text = prompt(kind === 'opinion' ? `What she thinks about ${x.topic}:` : 'About herself:', now);
+  if (text != null && text.trim() && text !== now) mindChange({ action: 'edit_' + kind, id: x.id, text });
+}
+function deleteMind(kind, i) { const x = state.mind[kind === 'opinion' ? 'opinions' : 'facts'][i]; if (confirm(`Delete this ${kind}? This cannot be undone.\n\n${kind === 'opinion' ? x.topic + ': ' + x.view : x.text}`)) mindChange({ action: 'delete_' + kind, id: x.id }); }
+async function loadMindPeople() {
+  let rows; try { rows = await api('/api/mind/people?q=' + encodeURIComponent($('#mind-search').value)); } catch (e) { $('#mind-people').innerHTML = '<div class="empty">Could not load people.</div>'; return; }
+  $('#mind-people').innerHTML = rows.length ? '<table><tr><th>Name</th><th class="r">Closeness</th><th class="r">Trust</th><th>Last feeling</th><th>Not known here</th><th>Last talked</th></tr>' + rows.map(p => `<tr class="click" onclick="openMind('${esc(p.id)}')">
+    <td><button class="btn" style="all:unset;cursor:pointer;font-weight:600">${esc(p.name || p.id)}</button></td><td class="r">${p.closeness}</td><td class="r">${p.trust}</td><td>${feelingText(p.feeling)}</td>
+    <td>${p.marks ? `<span class="tag">${p.marks} ${p.marks === 1 ? 'mark' : 'marks'}</span>` : '<span class="faint">—</span>'}</td><td class="small muted">${when(p.last_chat)}</td></tr>`).join('') + '</table>'
+    : `<div class="empty">${$('#mind-search').value ? 'Nobody with that name' : 'She hasn\'t talked with anyone yet'}</div>`;
+}
+async function openMind(id) {
+  openDrawer('Person', '<div class="empty">Loading…</div>');
+  let p; try { p = state.mindPerson = await api('/api/mind/people/' + encodeURIComponent(id)); } catch (e) { $('#drawer-body').innerHTML = '<div class="empty">Could not load this person.</div>'; return; }
+  $('#drawer-title').textContent = p.name || p.id;
+  const hidden = { secret: '🔒 A secret', private: '🔒 From a private chat' };
+  $('#drawer-body').innerHTML = `
+    <div class="facts"><div><span>Closeness</span><b class="num">${p.closeness} / 100</b></div><div><span>Trust</span><b class="num">${p.trust} / 100</b></div>
+      <div><span>Replies used today</span><b class="num">${p.replies_used} of ${p.replies_limit}</b></div><div><span>Last talked</span><b>${when(p.last_chat)}</b></div></div>
+    <div class="card"><h2>What she feels about them</h2>${p.feelings.map(f => `<div style="padding:6px 0">${esc(f.place)}: ${feelingText(f)} <span class="muted">${f.strength >= 15 ? esc(f.reason) : ''}</span></div>`).join('') || '<div class="empty">Nothing special</div>'}</div>
+    ${p.marks.length ? `<div class="card"><h2>Not known here</h2><p class="sub">They didn't want to be recognised between these places</p>${p.marks.map((m, i) => mindRow(m.places.map(esc).join(' and '), '', mindBtn('Remove', `changePerson('remove_mark', ${i})`, true))).join('')}</div>` : ''}
+    <div class="card"><div style="display:flex;align-items:center;gap:10px"><h2 style="flex:1">Memories (${p.memories.length})</h2>${p.memories.length ? mindBtn('Delete all', "changePerson('delete_memories')", true) : ''}</div>
+      ${p.memories.map((m, i) => mindRow(m.private ? `<span class="muted">${hidden[m.private]}</span>` : esc(m.text), `${esc(m.from)} · ${dateOnly(m.at)}`, mindBtn('Delete', `changePerson('delete_memory', ${i})`, true))).join('') || '<div class="empty">No memories</div>'}</div>`;
+}
+async function changePerson(action, i) {
+  const p = state.mindPerson, name = p.name || 'this person';
+  const what = { delete_memories: `Delete everything she remembers about ${name}?`, delete_memory: 'Delete this memory?', remove_mark: `Remove this mark? She may show again that she knows ${name} between these places.` }[action];
+  if (!confirm(what + (action === 'remove_mark' ? '' : ' This cannot be undone.'))) return;
+  const item = action === 'remove_mark' ? p.marks[i] : action === 'delete_memory' ? p.memories[i] : {};
+  if (await mindChange({ action, user_id: p.id, id: item.id || '' })) openMind(p.id);
+}
+
 // ---------- AI ----------
 async function loadAI() {
   let d; try { d = await api(`/api/stats/ai?days=${state.days}`); } catch (e) { $('#ai-tiles').innerHTML = '<div class="card empty">Could not load AI usage.</div>'; return; }
@@ -730,7 +808,7 @@ function closeDrawer() { $('#drawer').classList.remove('on'); $('#drawer-bg').cl
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
 
 // ---------- navigation ----------
-const TITLES = { overview: 'Overview', members: 'Members', servers: 'Servers', ai: 'AI usage', rpg: 'RPG campaigns', system: 'System & logs', settings: 'Settings' };
+const TITLES = { overview: 'Overview', members: 'Members', servers: 'Servers', mind: 'Her mind', ai: 'AI usage', rpg: 'RPG campaigns', system: 'System & logs', settings: 'Settings' };
 function show(view) {
   state.view = view;
   closeDrawer();
@@ -743,7 +821,7 @@ function show(view) {
   refresh();
 }
 function refresh() {
-  ({ overview: loadOverview, members: loadMembers, servers: loadServers, ai: loadAI, rpg: loadRPG,
+  ({ overview: loadOverview, members: loadMembers, servers: loadServers, mind: loadMind, ai: loadAI, rpg: loadRPG,
      system: loadLogDates, settings: loadServers }[state.view] || (() => {}))();
   if (lastHealth) renderHealth(lastHealth);
 }
@@ -755,6 +833,7 @@ document.querySelectorAll('#rpg-filter button').forEach(b => b.addEventListener(
   state.rpgFilter = b.dataset.f; document.querySelectorAll('#rpg-filter button').forEach(x => x.classList.toggle('on', x === b)); renderRPG(); }));
 $('#m-search').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => { state.members.page = 1; loadMembers(); }, 250); });
 ['#m-sort', '#m-source'].forEach(s => $(s).addEventListener('change', () => { state.members.page = 1; loadMembers(); }));
+$('#mind-search').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(loadMindPeople, 250); });
 let resizeTimer; addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (state.view === 'overview' || state.view === 'ai') refresh(); }, 250); });
 
 // ---------- live updates ----------

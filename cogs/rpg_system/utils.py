@@ -71,6 +71,14 @@ def sanitize_age(age_input):
     years = parse_age(age_input)
     return str(years) if years is not None else str(age_input)[:20]
 
+def is_story_reply(text: str) -> bool:
+    """False when the model answered with a raw tool call, JSON or its private notes instead of the story."""
+    if re.search(r"<narrative>.*\w.*</narrative>", text, re.DOTALL | re.IGNORECASE):
+        return True
+    bare = re.sub(r"</?(?:narrative|suggested_actions)>", "", text, flags=re.IGNORECASE).strip()
+    return bool(bare) and bare[0] not in "{[" and not re.search(r"</?\s*[a-z_｜|][^<>\n]*>", bare, re.IGNORECASE)
+
+
 def parse_narrative_response(text: str) -> tuple[str, list[str]]:
     """
     Parses the narrative text and suggested choices from an XML-like response.
@@ -90,6 +98,7 @@ def parse_narrative_response(text: str) -> tuple[str, list[str]]:
             narrative = text.split("<suggested_actions>")[0].strip()
         else:
             narrative = text.strip()
+        narrative = re.sub(r"</?narrative>?", "", narrative, flags=re.IGNORECASE).strip()  # opened, never closed
             
     # Try parsing <suggested_actions> tag
     choices_match = re.search(r"<suggested_actions>(.*?)</suggested_actions>", text, re.DOTALL | re.IGNORECASE)

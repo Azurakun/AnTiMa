@@ -128,6 +128,7 @@ ADMIN_PREFIXES = (
     "/api/history/",
     "/api/action/",
     "/api/control/",
+    "/api/mind",
     "/api/rpg/delete/",
     "/api/rpg/export/",
     "/api/rpg/memory/",

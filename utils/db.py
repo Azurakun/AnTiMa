@@ -22,6 +22,8 @@ ai_personal_memories_collection = db["ai_personal_memories"]
 ai_global_memories_collection = db["ai_global_memories"]
 ai_hybrid_memories_collection = db["ai_hybrid_memories"]   # Stores Graph-Vector hybrid memories
 server_lore_collection = db["server_lore"]
+antima_mind_collection = db["antima_mind"]       # Her moods per place, opinions and facts about herself (cogs/ai_chat/mind.py)
+antima_people_collection = db["antima_people"]   # One document per person she talks to: closeness, feelings, daily replies
 search_debug_collection = db["search_debug"] 
 
 # RPG Core
@@ -78,6 +80,8 @@ def init_db():
         ai_hybrid_memories_collection.create_index([("user_id", 1), ("guild_id", 1), ("channel_id", 1)])
         ai_hybrid_memories_collection.create_index([("user_id", 1), ("guild_id", 1)])
         ai_hybrid_memories_collection.create_index("guild_id")
+        ai_personal_memories_collection.create_index([("user_id", 1), ("guild_id", 1)])
+        antima_people_collection.create_index("last_chat")
 
         # 6. Gacha System
         anime_gacha_users_collection.create_index("user_id", unique=True)

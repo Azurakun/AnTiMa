@@ -10,7 +10,14 @@ Fields this module adds to attributes:
   descriptor         how to refer to them while the name is unknown ("the thin girl in the torn dress")
   relationship       -100..100, how they feel about the player character (missing = 0)
   relationship_log   [{change, value, reason, timestamp}], newest last
+  relationship_base  the closeness they already had with the player character before the story (from the
+                     backstory: family, an old friend, a rival), applied once on top of any later changes
+  bonds              {other NPC's name: {tie, closeness -100..100, how}}: how this person relates to the other
+                     people in the story ("her mother", 85, "bickers with her fondly, trusts her completely")
   goal, faction      what they want right now, and the group they belong to
+  languages          the languages they speak, so the narrator knows who understands whom
+  does_not_know      what they have not learned yet (the player character's name, what a gun is)
+  fear               0..10, how afraid they are now; moves slowly unless an event explains the jump
   mood, mood_log     how they feel now, and their earlier moods [{mood, timestamp}], newest last
 Status: "active" (in the scene), "companion" (travels with the player, always in the scene),
 "background" (elsewhere) or "dead".
@@ -30,6 +37,7 @@ RELATIONSHIP_TIERS = [  # (upper bound, label): a value below the bound gets the
     (-60, "Hostile"), (-20, "Unfriendly"), (20, "Neutral"), (60, "Friendly"), (90, "Trusted"), (101, "Devoted"),
 ]
 MAX_STEP = 25        # largest change one event can make
+MAX_FEAR_STEP = 2    # how far fear (0-10) moves in one update when nothing big happened
 LOG_KEEP = 20
 MOOD_KEEP = 6        # earlier moods kept in mood_log
 
@@ -45,8 +53,16 @@ def safe_key(name: str) -> str:
     return str(name).strip().replace(".", "_").replace("$", "")
 
 
+def relationship_value(value) -> int:
+    """The relationship as a number. Old campaigns stored the label itself ("Neutral")."""
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return {"hostile": -80, "unfriendly": -40, "friendly": 40, "trusted": 75, "devoted": 95}.get(norm(value), 0)
+
+
 def relationship_label(value) -> str:
-    v = int(value or 0)
+    v = relationship_value(value)
     return next(label for bound, label in RELATIONSHIP_TIERS if v < bound)
 
 
@@ -92,12 +108,74 @@ def apply_relationship(attrs: dict, change, reason=None, now=None):
     change = max(-MAX_STEP, min(MAX_STEP, change))
     if not change:
         return
-    value = max(-100, min(100, int(attrs.get("relationship") or 0) + change))
+    value = max(-100, min(100, relationship_value(attrs.get("relationship")) + change))
     attrs["relationship"] = value
     log = list(attrs.get("relationship_log") or [])
     log.append({"change": change, "value": value, "reason": str(reason or "").strip()[:200],
                 "timestamp": (now or datetime.utcnow()).isoformat()})
     attrs["relationship_log"] = log[-LOG_KEEP:]
+
+
+def apply_starting_relationship(attrs: dict, value, reason=None, now=None):
+    """Sets how close this person already was to the player character before the story began, once. A
+    childhood friend or the family that raised them does not start at Neutral. Later changes keep counting
+    on top (an old friend who was annoyed this morning stays a friend)."""
+    if "relationship_base" in attrs:
+        return
+    try:
+        value = max(-100, min(100, int(value)))
+    except (TypeError, ValueError):
+        return
+    attrs["relationship_base"] = value
+    if not value:
+        return
+    current = max(-100, min(100, value + relationship_value(attrs.get("relationship"))))
+    attrs["relationship"] = current
+    log = list(attrs.get("relationship_log") or [])
+    log.insert(0, {"change": value, "value": current,
+                   "reason": (str(reason or "").strip() or "Bond from before the story began")[:200],
+                   "timestamp": (now or datetime.utcnow()).isoformat()})
+    attrs["relationship_log"] = log[-LOG_KEEP:]
+
+
+def apply_bonds(attrs: dict, bonds, self_name=""):
+    """Merges bonds with other NPCs into attrs["bonds"], keyed by the other person's name. `bonds` is a list
+    of {with, tie, closeness, how} (or a dict keyed by name). A bond to an existing name is updated."""
+    if isinstance(bonds, dict):
+        bonds = [{"with": k, **(v if isinstance(v, dict) else {"how": v})} for k, v in bonds.items()]
+    have = dict(attrs.get("bonds") or {})
+    for b in bonds or []:
+        if not isinstance(b, dict):
+            continue
+        other = str(b.get("with") or b.get("name") or "").strip()
+        if not other or norm(other) == norm(self_name):
+            continue
+        key = next((k for k in have if norm(k) == norm(other)), safe_key(other))
+        entry = dict(have.get(key) or {})
+        for f in ("tie", "how"):
+            if str(b.get(f) or "").strip():
+                entry[f] = str(b[f]).strip()[:200]
+        if b.get("closeness") is not None:
+            try:
+                entry["closeness"] = max(-100, min(100, int(b["closeness"])))
+            except (TypeError, ValueError):
+                pass
+        if entry:
+            have[key] = entry
+    attrs["bonds"] = have
+
+
+def apply_fear(attrs: dict, value, reason=None):
+    """Sets how afraid someone is (0-10). Without a named event it moves at most MAX_FEAR_STEP at a time, so
+    terror does not turn into calm (or the other way round) between two replies."""
+    try:
+        value = max(0, min(10, int(value)))
+    except (TypeError, ValueError):
+        return
+    old = attrs.get("fear")
+    if isinstance(old, int) and not str(reason or "").strip():
+        value = max(old - MAX_FEAR_STEP, min(old + MAX_FEAR_STEP, value))
+    attrs["fear"] = value
 
 
 def record_mood(attrs: dict, mood, now=None):
@@ -137,6 +215,14 @@ def merge_docs(keep: dict, dup: dict) -> dict:
         out_attrs["relationship_log"] = rlog[-LOG_KEEP:]
     if "relationship" not in ka and "relationship" in da:
         out_attrs["relationship"] = da["relationship"]
+    elif "relationship_base" in da and "relationship_base" not in ka:
+        # Only the duplicate had the closeness from before the story: it counts for the kept entry too.
+        out_attrs["relationship"] = max(-100, min(100, relationship_value(ka.get("relationship"))
+                                                  + relationship_value(da["relationship_base"])))
+    if ka.get("bonds") or da.get("bonds"):
+        selves = {norm(n) for n in names_of(keep) + names_of(dup) if n}
+        out_attrs["bonds"] = {k: v for k, v in {**(da.get("bonds") or {}), **(ka.get("bonds") or {})}.items()
+                              if norm(k) not in selves}
     known = [x.get("name_known") for x in (ka, da) if "name_known" in x]
     if known:
         out_attrs["name_known"] = any(known)
@@ -151,7 +237,8 @@ def merge_docs(keep: dict, dup: dict) -> dict:
 
 def upsert(npcs: dict, name: str, *, details=None, status=None, attributes=None, memory_add=None,
            previous_name=None, aliases=None, name_known=None, descriptor=None,
-           relationship_change=None, relationship_reason=None, now=None) -> tuple[dict, str, list[str]]:
+           relationship_change=None, relationship_reason=None, starting_relationship=None, bonds=None,
+           fear=None, fear_reason=None, now=None) -> tuple[dict, str, list[str]]:
     """
     Applies one update to the NPC registry. Returns (new npcs dict, key written, notes for the model).
 
@@ -167,13 +254,19 @@ def upsert(npcs: dict, name: str, *, details=None, status=None, attributes=None,
     memory_add = memory_add or attrs_in.pop("memory_add", None)
     # Models sometimes put these inside `attributes`; the explicit argument wins.
     nested = {f: attrs_in.pop(f, None) for f in
-              ("aliases", "name_known", "descriptor", "relationship_change", "relationship_reason", "previous_name")}
+              ("aliases", "name_known", "descriptor", "relationship_change", "relationship_reason", "previous_name",
+               "starting_relationship", "bonds", "fear", "fear_reason")}
     aliases = aliases if aliases is not None else nested["aliases"]
     name_known = name_known if name_known is not None else nested["name_known"]
     descriptor = descriptor or nested["descriptor"]
     relationship_change = relationship_change if relationship_change is not None else nested["relationship_change"]
     relationship_reason = relationship_reason or nested["relationship_reason"]
     previous_name = previous_name or nested["previous_name"]
+    starting_relationship = starting_relationship if starting_relationship is not None else nested["starting_relationship"]
+    bonds = bonds or nested["bonds"]
+    fear = fear if fear is not None else nested["fear"]
+    fear_reason = fear_reason or nested["fear_reason"]
+    attrs_in.pop("relationship_base", None)
     attrs_in.pop("relationship", None)  # only changed through relationship_change, so it cannot jump
 
     key_by_name = find_key(npcs, name)
@@ -231,8 +324,14 @@ def upsert(npcs: dict, name: str, *, details=None, status=None, attributes=None,
         attrs["name_known"] = known or attrs.get("name_known") is True
     if descriptor:
         attrs["descriptor"] = str(descriptor).strip()
+    if starting_relationship is not None:
+        apply_starting_relationship(attrs, starting_relationship, None, now)
     if relationship_change is not None:
         apply_relationship(attrs, relationship_change, relationship_reason, now)
+    if bonds:
+        apply_bonds(attrs, bonds, doc["name"])
+    if fear is not None:
+        apply_fear(attrs, fear, fear_reason)
     if memory_add:
         hist = list(attrs.get("history") or [])
         if not any(norm(m.get("text")) == norm(memory_add) for m in hist):
@@ -260,11 +359,88 @@ def display_name(npc: dict) -> str:
     a = npc.get("attributes") or {}
     if a.get("name_known", True):
         return npc.get("name", "")
-    return a.get("descriptor") or next(iter(a.get("aliases") or []), None) or "an unnamed stranger"
+    name = str(npc.get("name") or "")
+    described = name if re.match(r"(?:[Tt]he |[Aa]n? )?[a-z]", name) else None  # "the chained girl" gives no name away
+    return a.get("descriptor") or next(iter(a.get("aliases") or []), None) or described or "an unnamed stranger"
+
+
+def bond_lines(npc: dict, npc_map: dict) -> list[str]:
+    """This person's bonds, with the other people named the way the narrator may name them."""
+    out = []
+    for other, b in ((npc.get("attributes") or {}).get("bonds") or {}).items():
+        if not isinstance(b, dict):
+            continue
+        key = find_key(npc_map or {}, other)
+        target = npc_map[key] if key else None
+        if target and target.get("status") == "dead":
+            label = f"{display_name(target)} (dead)"
+        else:
+            label = display_name(target) if target else other
+        bits = [x for x in (b.get("tie"), f"closeness {b['closeness']:+d}" if isinstance(b.get("closeness"), int) else None,
+                            b.get("how")) if x]
+        out.append(f"{label}: " + ", ".join(bits))
+    return out
 
 
 def in_scene(npc: dict) -> bool:
     return npc.get("status") in ("active", "companion")
+
+
+_FEAR_GUIDES = [  # (upper bound, how it limits what they do): fear limits tone, not intelligence
+    (3, "at ease enough to act on their wants"),
+    (6, "uneasy: careful, watches the threat, picks safe words"),
+    (9, "frightened: staying alive comes before every other want, so no taunts, no bargaining as an equal; any "
+        "scheme looks like begging, stalling or obeying"),
+    (11, "terrified: obeys, begs, freezes or runs; says little, thinks only of the next few seconds"),
+]
+
+
+def fear_line(value) -> str:
+    if not isinstance(value, int):
+        return ""
+    return f"{value}/10, " + next(text for bound, text in _FEAR_GUIDES if value < bound)
+
+
+def _languages(npc: dict) -> set[str]:
+    raw = (npc.get("attributes") or {}).get("languages") or []
+    raw = re.split(r"[,;/]| and ", raw) if isinstance(raw, str) else raw
+    return {norm(x) for x in raw if norm(x)}
+
+
+def scene_block(world: dict, player_name: str = "") -> str:
+    """The scene card and who understands whom, as settled facts for this turn's instructions."""
+    npc_map = {k: v for k, v in (world.get("npcs") or {}).items() if isinstance(v, dict)}
+    who = player_name or "the player character"
+
+    def label(name):
+        key = find_key(npc_map, name)
+        return display_name(npc_map[key]) if key else str(name)
+
+    scene = world.get("scene") or {}
+    lines = []
+    if scene.get("place"):
+        lines.append(f"- Where: {scene['place']}")
+    for p in scene.get("people") or []:
+        state = "; ".join(x for x in (p.get("position"), p.get("condition"),
+                                      f"holding {p['holding']}" if p.get("holding") else "") if x)
+        if p.get("name") and state:
+            lines.append(f"- {label(p['name'])}: {state}")
+    if scene.get("left"):
+        lines.append(f"- Gone from the scene: {scene['left']}")
+    out = "**🎬 WHERE EVERYONE IS (settled facts; keep to them, do not recite them):**\n" + "\n".join(lines) + "\n" if lines else ""
+
+    here = [n for n in npc_map.values() if in_scene(n) and _languages(n)]
+    apart = [f"- {display_name(a)} and {display_name(b)} share no language. Neither understands a word the other "
+             f"says: only tone, faces, pointing and names they already know. They do not answer, quote or act on "
+             f"the other's words."
+             for i, a in enumerate(here) for b in here[i + 1:] if not _languages(a) & _languages(b)]
+    if apart:
+        # shortcut: the player character is taken to understand everyone and be understood by everyone; store
+        # their languages too if a story ever needs a protagonist who does not understand someone.
+        out += ("**👂 WHO UNDERSTANDS WHOM (settled):**\n" + "\n".join(apart)
+                + f"\n- {who} is the exception, unless the player's own instructions say otherwise: {who} understands "
+                  f"every word each of them says, and each of them understands every word {who} says.\n")
+    return out
 
 
 # --- Age ---------------------------------------------------------------------
@@ -360,3 +536,65 @@ def age_guide(value) -> tuple[str, str] | None:
         if age < bound:
             return label, guide
     return AGE_GUIDES[-1][1], AGE_GUIDES[-1][2]
+
+
+# --- Timeline -----------------------------------------------------------------
+# The game master guesses spans of time badly ("left at the school the spring you enrolled, seven years
+# ago" for a 17-year-old high-school student who was 10 then). Work the sums out once, from the
+# protagonist's age and the ages the lore mentions, and hand them over as facts.
+# "a 17-year-old", "is 17 years old", but not the "at 10 years old" of an event
+_X_YEAR_OLD_RE = re.compile(r"(?<!\bat )(?<!\bwas )(?<!\bwere )\b(\d{1,2})[- ]years?[- ]old\b", re.I)
+_AT_AGE_RE = re.compile(
+    r"\b(?:at(?: the age of)?|aged?|when (?:he|she|they|I) (?:was|were))\s+(\d{1,2})(?![\d:])"
+    r"(?!\s*(?:am|pm|o'clock|percent|%|minutes?|hours?|days?|weeks?|months?|metres?|meters?|km))", re.I)
+_SCHOOLS = [  # (stage, first age, last age + 1): Japanese school years, used by light-novel settings
+    ("elementary school", 6, 12), ("middle school", 12, 15), ("high school", 15, 18), ("university", 18, 22)]
+
+
+def _stage_at(age: int) -> str:
+    if age < 6:
+        return "not yet at school"
+    for stage, lo, hi in _SCHOOLS:
+        if lo <= age < hi:
+            if stage == "elementary school":
+                return f"in elementary school (about grade {age - 5})"
+            return f"in {stage}"
+    return "an adult"
+
+
+def timeline_note(name: str, age_value, texts) -> str:
+    """Plain facts about when things happened for the protagonist, or "" when the age is unknown.
+
+    age_value is the character sheet's age; texts are the backstory, description and lore (searched in
+    that order for "17-year-old" when the sheet has no age, and for "at 10" events)."""
+    texts = [str(t) for t in texts if t]
+    age = parse_age(age_value)
+    if age is None:
+        for t in texts:
+            m = _X_YEAR_OLD_RE.search(t)
+            if m:
+                age = int(m.group(1))
+                break
+    if age is None or not 4 <= age <= 90:
+        return ""
+    joined = " ".join(texts)
+    parts = [f"{name} is {age}."]
+    seen = set()
+    for m in _AT_AGE_RE.finditer(joined):
+        then = int(m.group(1))
+        if then >= age or then in seen:
+            continue
+        seen.add(then)
+        ago = age - then
+        parts.append(f'What the story puts "at {then}" was {ago} year{"s" if ago != 1 else ""} ago, '
+                     f"when {name} was {_stage_at(then)}.")
+    low = joined.lower()
+    for stage, lo, hi in _SCHOOLS[1:3]:
+        if lo <= age < hi and stage in low:
+            most = age - lo
+            parts.append(
+                f"{name} is in {stage}, which lasts {hi - lo} years (ages {lo}-{hi}): {name} started at this "
+                f"{stage} at most {most} year{'s' if most != 1 else ''} ago. Its teachers, staff and records "
+                f"have known {name} only since then, and nothing from before {name} was {lo} was enrolled, "
+                f"filed, kept or handled there.")
+    return " ".join(parts) if len(parts) > 1 else ""

@@ -164,7 +164,7 @@ dialog h3 { margin: 0 0 4px; font-size: 16px; }
           <div class="card"><div class="card-head"><div><h2>Open quests</h2><p class="sub">Most recently updated first</p></div><button class="btn sm" data-go="quests">All quests</button></div><div id="ov-quests"></div></div>
           <div class="card"><div class="card-head"><div><h2>Pending notes</h2><p class="sub">Promises and orders the game master is tracking</p></div><button class="btn sm" data-go="notes">All notes</button></div><div id="ov-notes"></div></div>
         </div>
-        <div class="card"><h2>Setting and lore</h2><p class="sub">The premise the campaign was started with</p><div id="lore" class="prose muted"></div></div>
+        <div class="card"><div class="card-head"><div><h2>Setting and lore</h2><p class="sub">The premise the game master and the Scribe follow. Fix wrong facts here; the next turn uses it.</p></div><button class="btn sm" data-editlore>Edit</button></div><div id="lore" class="prose muted"></div></div>
       </section>
 
       <section class="view" id="v-story">
@@ -232,6 +232,13 @@ dialog h3 { margin: 0 0 4px; font-size: 16px; }
   <div class="actions" style="justify-content:flex-end"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" value="save">Save</button></div>
 </form></dialog>
 
+<dialog id="lore-dialog"><form method="dialog" id="lore-form">
+  <h3>Setting and lore</h3>
+  <div><label class="f" for="lore-text">Premise</label><textarea id="lore-text" rows="10" required></textarea></div>
+  <div class="err" id="lore-err"></div>
+  <div class="actions" style="justify-content:flex-end"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" value="save">Save</button></div>
+</form></dialog>
+
 <script>
 const threadId = {{ thread_id | tojson }};
 const NAMES = { quest: 'quest', npc: 'character', location: 'place', event: 'event' };
@@ -249,7 +256,7 @@ const FIELDS = {
 };
 const LONG = new Set(['appearance', 'backstory', 'personality', 'voice', 'mood', 'relationships', 'rewards', 'trigger', 'goal', 'descriptor']);
 const LABELS = { descriptor: 'Described as (while the name is unknown)', goal: 'Wants', voice: 'How they talk', mood: 'Mood right now' };
-const HIDDEN = new Set(['history', 'aliases', 'name_known', 'descriptor', 'relationship', 'relationship_log', 'mood_log', 'goal', 'faction']);
+const HIDDEN = new Set(['history', 'aliases', 'name_known', 'descriptor', 'relationship', 'relationship_log', 'relationship_base', 'bonds', 'mood_log', 'goal', 'faction']);
 const TIERS = [[-60, 'Hostile'], [-20, 'Unfriendly'], [20, 'Neutral'], [60, 'Friendly'], [90, 'Trusted'], [101, 'Devoted']];
 const relLabel = v => TIERS.find(t => (Number(v) || 0) < t[0])[1];
 const relTag = v => { v = Number(v) || 0; const cls = v <= -20 ? 'bad' : v >= 20 ? 'good' : ''; return `<span class="tag ${cls}">${relLabel(v)} ${v > 0 ? '+' : ''}${v}</span>`; };
@@ -475,6 +482,9 @@ function openEntity(cat, name) {
         <div class="faint small" style="display:flex;justify-content:space-between"><span>Hostile</span><span>Neutral</span><span>Devoted</span></div>
         <div class="list" style="margin-top:8px">${log.length ? log.map(l => `<div class="row"><span class="num" style="width:36px;flex:none;color:${l.change >= 0 ? 'var(--good-text)' : '#ff8a8a'}">${l.change > 0 ? '+' : ''}${esc(l.change)}</span><div class="body">${esc(l.reason || 'No reason given')}</div><span class="meta">${when(l.timestamp)}</span></div>`).join('') : empty('No changes yet')}</div>
       </div>` + html;
+    const bonds = Object.entries(a.bonds || {}).filter(([, b]) => b && typeof b === 'object');
+    html += `<div class="card"><h2>Bonds with other characters</h2><p class="sub">How ${esc(e.name)} relates to the other people in the story. The Scribe records these from their backstory and what happens.</p>
+      <div class="list" style="margin-top:8px">${bonds.length ? bonds.map(([who, b]) => `<div class="row"><div class="body"><b>${esc(who)}</b>${b.tie ? ` <span class="faint small">${esc(b.tie)}</span>` : ''}${b.how ? `<div class="small" style="margin-top:2px">${esc(b.how)}</div>` : ''}</div>${Number.isFinite(b.closeness) ? `<span class="num">${b.closeness > 0 ? '+' : ''}${esc(b.closeness)}</span>` : ''}</div>`).join('') : empty('No bonds recorded yet')}</div></div>`;
     const others = data.npcs.filter(n => n.name !== e.name);
     if (others.length) html += `<div class="card"><h2>Same person as another entry?</h2><p class="sub">Fold a duplicate into ${esc(e.name)}. Its memories, names and feelings are kept.</p>
       <div style="display:flex;gap:8px"><select id="merge-pick">${others.map(n => `<option value="${esc(n.name)}">${esc(n.name)}</option>`).join('')}</select><button class="btn" data-merge="${esc(e.name)}">Merge</button></div></div>`;
@@ -563,6 +573,13 @@ $('note-form').addEventListener('submit', async ev => {
   } catch (e) { $('note-err').textContent = 'Could not save: ' + e.message; }
 });
 
+$('lore-form').addEventListener('submit', async ev => {
+  if (ev.submitter?.value !== 'save') return;
+  ev.preventDefault();
+  try { await post('/api/rpg/manage/lore', { lore: $('lore-text').value.trim() }); $('lore-dialog').close(); await load(true); }
+  catch (e) { $('lore-err').textContent = 'Could not save: ' + e.message; }
+});
+
 async function changeMemories(fn) {
   const e = findEntity('npc', drawerFor.name); if (!e) return;
   const attrs = { ...e.attributes, history: fn([...(e.attributes.history || [])]) };
@@ -579,7 +596,7 @@ function show(v) {
   if (location.hash.slice(1) !== v) history.replaceState(null, '', '#' + v);
 }
 document.addEventListener('click', async ev => {
-  const t = ev.target.closest('[data-view],[data-go],[data-open],[data-new],[data-newnote],[data-edit],[data-del],[data-merge],[data-editnote],[data-delnote],[data-resolve],[data-addmem],[data-delmem]');
+  const t = ev.target.closest('[data-view],[data-go],[data-open],[data-new],[data-newnote],[data-editlore],[data-edit],[data-del],[data-merge],[data-editnote],[data-delnote],[data-resolve],[data-addmem],[data-delmem]');
   if (!t) return;
   const d = t.dataset;
   if (d.view) show(d.view);
@@ -587,6 +604,7 @@ document.addEventListener('click', async ev => {
   else if (d.open) openEntity(d.open, d.name);
   else if (d.new) openEntityForm(d.new);
   else if ('newnote' in d) openNoteForm();
+  else if ('editlore' in d) { $('lore-text').value = data.meta.lore || ''; $('lore-err').textContent = ''; $('lore-dialog').showModal(); }
   else if (d.edit) openEntityForm(d.edit, d.name);
   else if (d.del) {
     if (!confirm(`Delete the ${NAMES[d.del]} "${d.name}"? The game master will forget it.`)) return;

@@ -35,15 +35,18 @@ def cosine_similarity(v1, v2) -> float:
 
 
 async def rank_documents(query_text: str, docs: list[dict], text_key: str, collection=None,
-                         vector_key: str = "vector", threshold: float = 0.0, limit: int = 5) -> list[tuple[float, dict]]:
+                         vector_key: str = "vector", threshold: float | dict = 0.0, limit: int = 5) -> list[tuple[float, dict]]:
     """
     Scores docs against query_text and returns the top (score, doc) pairs above threshold.
     If collection is given, re-embedded vectors are written back to it (matched by _id).
+    threshold may be a dict {embedding model: value}, because models score on different scales.
     """
     if not query_text or not docs:
         return []
 
     query_vector, query_model = await embed(query_text)
+    if isinstance(threshold, dict):
+        threshold = threshold.get(query_model, 0.5)
 
     matched: list[dict] = []
     mismatched: list[dict] = []
